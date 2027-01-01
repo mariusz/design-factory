@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "lint": "node --experimental-strip-types tools/lint.ts",
@@ -17,6 +17,7 @@
     "frame-lint": "node --experimental-strip-types tools/canvas/frame-lint.ts",
     "design-pick": "node --experimental-strip-types tools/canvas/design-pick.ts",
     "validate-components": "node --experimental-strip-types tools/design-system/components.ts",
+    "setup-design-system": "node --experimental-strip-types tools/design-system/setup.ts",
     "validate-factory": "node --experimental-strip-types tools/factory/validate.ts"
   },
   "dependencies": {

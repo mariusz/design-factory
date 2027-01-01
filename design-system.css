@@ -160,8 +160,8 @@ body {
 }
 
 .ds-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .ds-btn:disabled {
@@ -430,8 +430,8 @@ body {
 .ds-input:focus-visible,
 .ds-select:focus-visible,
 .ds-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--focus-ring-offset);
   border-color: var(--accent);
 }
 
@@ -543,7 +543,7 @@ body {
 
 .ds-bar-row {
   display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr) 4.5rem;
+  grid-template-columns: var(--bar-label-width) minmax(0, 1fr) var(--bar-value-width);
   align-items: center;
   gap: var(--space-3);
   font-size: var(--font-size-sm);

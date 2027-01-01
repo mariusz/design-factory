@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { isLocalSkeletonMode } from "../design-system/source.ts";
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
+const localSkeleton = isLocalSkeletonMode(root);
 
 const run = (script: string, args: string[]) =>
   spawnSync(process.execPath, ["--experimental-strip-types", script, ...args], {
@@ -12,7 +14,7 @@ const run = (script: string, args: string[]) =>
   });
 
 describe("canvas CLIs", () => {
-  it("exits 0 on the clean frame and 1 on the slop frame", () => {
+  it.runIf(localSkeleton)("exits 0 on the clean frame and 1 on the slop frame", () => {
     const clean = run("tools/canvas/frame-lint.ts", [
       "--html",
       "tools/canvas/fixtures/frame-lint/clean.html",
@@ -31,7 +33,7 @@ describe("canvas CLIs", () => {
     expect(slop.stdout).toMatch(/Inter/);
   });
 
-  it("exits 0 on the example pick and 1 on the malformed pick", () => {
+  it.runIf(localSkeleton)("exits 0 on the example pick and 1 on the malformed pick", () => {
     const example = run("tools/canvas/design-pick.ts", ["specs/design-picks/example.yaml"]);
     const malformed = run("tools/canvas/design-pick.ts", [
       "tools/canvas/fixtures/design-picks/malformed.yaml",

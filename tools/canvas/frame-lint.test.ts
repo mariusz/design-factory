@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "./frame-lint.ts";
+import { isLocalSkeletonMode } from "../design-system/source.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+const localSkeleton = isLocalSkeletonMode(root);
 
 const fixture = (name: string) => path.join(root, "tools/canvas/fixtures/frame-lint", name);
 
@@ -19,11 +21,11 @@ const lint = (htmlName: string, inspectName: string) =>
   });
 
 describe("frame lint", () => {
-  it("reports nothing on the clean fixture", () => {
+  it.runIf(localSkeleton)("reports nothing on the clean fixture", () => {
     expect(lint("clean.html", "clean.inspect.json")).toEqual([]);
   });
 
-  it("reports unslop, DESIGN.md and token findings on the slop fixture", () => {
+  it.runIf(localSkeleton)("reports unslop, DESIGN.md and token findings on the slop fixture", () => {
     const findings = lint("slop.html", "slop.inspect.json");
     const text = findings.map((finding) => finding.message).join("\n");
 
@@ -41,7 +43,7 @@ describe("frame lint", () => {
     expect(sources.unslopMd).toMatch(/`linear-gradient`/);
   });
 
-  it("reads rejected looks from DESIGN.md", () => {
+  it.runIf(localSkeleton)("reads rejected looks from DESIGN.md", () => {
     expect(sources.designMd).toMatch(/#000000/);
     expect(sources.designMd).toMatch(/gradient text/);
   });
@@ -50,7 +52,7 @@ describe("frame lint", () => {
     expect(() => parseInspectFrame('{"nope":true}')).toThrow(/inspect/);
   });
 
-  it("does not match Inter inside pointer, interface, or interactive", () => {
+  it.runIf(localSkeleton)("does not match Inter inside pointer, interface, or interactive", () => {
     const cleanHtml = `
       <!doctype html>
       <html>
@@ -91,7 +93,7 @@ describe("frame lint", () => {
     expect(interFindings.map((f) => f.message).join("\n")).toMatch(/Inter/);
   });
 
-  it("parses inline font-family without a trailing semicolon cleanly", () => {
+  it.runIf(localSkeleton)("parses inline font-family without a trailing semicolon cleanly", () => {
     const html = `<p style="font-family: 'Public Sans', sans-serif">Hello</p>`;
     const findings = frameLintFindings({
       html,
@@ -103,7 +105,7 @@ describe("frame lint", () => {
     expect(familyErrors).toEqual([]);
   });
 
-  it("flags hard-coded font-family values that match a token while allowing var()", () => {
+  it.runIf(localSkeleton)("flags hard-coded font-family values that match a token while allowing var()", () => {
     const hardCodedHtml = `
       <style>
         h1 { font-family: "Newsreader", serif; }
@@ -126,6 +128,57 @@ describe("frame lint", () => {
         html: tokenHtml,
         inspect: { design: {} },
         sources,
+      }),
+    ).toEqual([]);
+  });
+
+  it("allows Inter when listed in DESIGN.md allowed families, honors positive #ffffff prose, and scopes tokens to :root", () => {
+    const customSources = {
+      ...sources,
+      designMd: `# Design system\n\n## Allowed type families\n\n- Inter\n- sans-serif\n\n## Guardrails\n\n- Pure #ffffff surfaces are permitted by this palette.\n`,
+      allowedFamilies: new Set(["inter", "sans-serif"]),
+      tokensCss: `:root {\n  --surface: #f7f9fb;\n}\n[data-theme="dark"] {\n  --surface: #0b0e11;\n}\n`,
+    };
+
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            body { font-family: Inter, sans-serif; background: #ffffff; }
+          </style>
+        </head>
+        <body><p>Clean workshop view.</p></body>
+      </html>
+    `;
+
+    expect(
+      frameLintFindings({
+        html,
+        inspect: { design: { fonts: ["Inter, sans-serif"] } },
+        sources: customSources,
+      }),
+    ).toEqual([]);
+
+    const lightHardcoded = `<style>body { background: #f7f9fb; }</style>`;
+    const findings = frameLintFindings({
+      html: lightHardcoded,
+      inspect: { design: {} },
+      sources: customSources,
+    });
+    expect(findings.map((f) => f.message).join("\n")).toMatch(/--surface/);
+
+    // Allowed "Inter Tight" must not be flagged by the "Inter" unslop needle
+    const interTightSources = {
+      ...sources,
+      tokensCss: `:root {\n  --surface: #f7f9fb;\n}\n`,
+      allowedFamilies: new Set(["inter tight", "sans-serif"]),
+    };
+    expect(
+      frameLintFindings({
+        html: `<style>body { font-family: "Inter Tight", sans-serif; }</style><p>Ready.</p>`,
+        inspect: { design: { fonts: ["Inter Tight, sans-serif"] } },
+        sources: interTightSources,
       }),
     ).toEqual([]);
   });

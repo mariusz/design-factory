@@ -1,0 +1,17 @@
+{
+  "v": 3,
+  "stories": {
+    "components-button--primary": {
+      "id": "components-button--primary",
+      "name": "Primary",
+      "title": "Components/Button",
+      "importPath": "./src/components/Button.stories.tsx"
+    },
+    "components-button--danger": {
+      "id": "components-button--danger",
+      "name": "Danger",
+      "title": "Components/Button",
+      "importPath": "./src/components/Button.stories.tsx"
+    }
+  }
+}

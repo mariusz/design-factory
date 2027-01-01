@@ -14,6 +14,8 @@ Validate every component bundle (Spectacular JSON Schema + `DSPEC` semantic rule
 npm run validate-components
 ```
 
+To onboard an existing design system from Figma, Storybook, or a component library instead of editing these files by hand, follow [`skills/setup-design-system/SKILL.md`](../skills/setup-design-system/SKILL.md) or run `npm run setup-design-system -- --source <figma|storybook|library> ...`. When connected to an external library (`design-system/source.yaml` with `mode: connected`), each bundle only requires `spec.yaml`, `guidelines.yaml`, and `description.md` — no component implementation HTML/CSS is copied into this repository.
+
 ## Base component bundles (`design-system/components/`)
 
 | Component | Folder | Category |

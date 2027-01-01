@@ -1,0 +1,36 @@
+{
+  "v": 5,
+  "entries": {
+    "components-button--primary": {
+      "id": "components-button--primary",
+      "name": "Primary",
+      "title": "Components/Button",
+      "importPath": "./src/components/Button.stories.tsx",
+      "tags": ["autodocs"],
+      "type": "story"
+    },
+    "components-button--ghost": {
+      "id": "components-button--ghost",
+      "name": "Ghost",
+      "title": "Components/Button",
+      "importPath": "./src/components/Button.stories.tsx",
+      "tags": ["autodocs"],
+      "type": "story"
+    },
+    "components-button--docs": {
+      "id": "components-button--docs",
+      "name": "Docs",
+      "title": "Components/Button",
+      "importPath": "./src/components/Button.stories.tsx",
+      "tags": ["autodocs", "docs"],
+      "type": "docs"
+    },
+    "feedback-alert-banner--info": {
+      "id": "feedback-alert-banner--info",
+      "name": "Info",
+      "title": "Feedback/AlertBanner",
+      "importPath": "./src/components/AlertBanner.stories.tsx",
+      "type": "story"
+    }
+  }
+}

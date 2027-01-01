@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "variableCollections": {
+      "col-1": {
+        "id": "col-1",
+        "name": "Semantic",
+        "defaultModeId": "mode-light",
+        "modes": [
+          { "modeId": "mode-light", "name": "Light" },
+          { "modeId": "mode-dark", "name": "Dark" }
+        ]
+      }
+    },
+    "variables": {
+      "var-bg": {
+        "id": "var-bg",
+        "name": "Color/Surface/Canvas",
+        "resolvedType": "COLOR",
+        "variableCollectionId": "col-1",
+        "valuesByMode": {
+          "mode-light": { "r": 0.97, "g": 0.98, "b": 0.99, "a": 1 },
+          "mode-dark": { "r": 0.06, "g": 0.09, "b": 0.14, "a": 1 }
+        }
+      },
+      "var-card": {
+        "id": "var-card",
+        "name": "Color/Surface/Card",
+        "resolvedType": "COLOR",
+        "variableCollectionId": "col-1",
+        "valuesByMode": {
+          "mode-light": { "type": "VARIABLE_ALIAS", "id": "var-bg" },
+          "mode-dark": { "r": 0.1, "g": 0.14, "b": 0.2, "a": 1 }
+        }
+      },
+      "var-radius": {
+        "id": "var-radius",
+        "name": "Radius/Default",
+        "resolvedType": "FLOAT",
+        "variableCollectionId": "col-1",
+        "valuesByMode": {
+          "mode-light": 8,
+          "mode-dark": 8
+        }
+      },
+      "var-font": {
+        "id": "var-font",
+        "name": "Font/Family/Body",
+        "resolvedType": "STRING",
+        "variableCollectionId": "col-1",
+        "valuesByMode": {
+          "mode-light": "\"Plus Jakarta Sans\", sans-serif",
+          "mode-dark": "\"Plus Jakarta Sans\", sans-serif"
+        }
+      }
+    }
+  }
+}

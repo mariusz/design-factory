@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 
+import { extractRootTokenMap } from "../design-system/tokens.ts";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const SKIP_LENGTHS = new Set(["0", "0px", "0rem", "1px", "100%"]);
@@ -167,47 +169,86 @@ function extractFontFamilies(html: string) {
 }
 
 function tokenIndex(tokensCss: string) {
-  const raw = new Map<string, string>();
-
-  for (const match of tokensCss.matchAll(/(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;]+);/g)) {
-    const name = match[1];
-    const value = match[2];
-
-    if (name === undefined || value === undefined) continue;
-
-    raw.set(name, value.replace(/\s+/g, " ").trim());
-  }
+  const raw = extractRootTokenMap(tokensCss);
 
   const resolved = new Map<string, string>();
 
-  const resolveValue = (name: string, seen: Set<string>): string => {
-    const cached = resolved.get(name);
+  const MAX_RESOLVED_LENGTH = 2048;
+  const MAX_RESOLVE_DEPTH = 16;
+  const MAX_RESOLVE_STEPS_PER_TOKEN = 200;
 
-    if (cached !== undefined) return cached;
-
-    if (seen.has(name)) return raw.get(name) ?? "";
-
-    seen.add(name);
-
+  const resolveValue = (
+    name: string,
+    seen: Set<string>,
+    memoByDepth: Map<string, string>,
+    budget: { steps: number },
+    remainingDepth = MAX_RESOLVE_DEPTH,
+  ): string => {
     const value = raw.get(name) ?? "";
+    // Literal tokens (no var() references) never consume resolution budget
+    if (!value.includes("var(")) {
+      if (remainingDepth === MAX_RESOLVE_DEPTH) {
+        resolved.set(name, value);
+      }
+      return value;
+    }
 
-    let replaced = value;
+    const cacheKey = `${name}@${remainingDepth}`;
+    const cached = memoByDepth.get(cacheKey);
+    if (cached !== undefined) {
+      if (remainingDepth === MAX_RESOLVE_DEPTH) {
+        resolved.set(name, cached);
+      }
+      return cached;
+    }
+
+    if (seen.has(name) || remainingDepth <= 0 || budget.steps >= MAX_RESOLVE_STEPS_PER_TOKEN) {
+      return value;
+    }
+
+    budget.steps += 1;
+    const nextSeen = new Set(seen);
+    nextSeen.add(name);
+
+    let replaced = "";
+    let cursor = 0;
 
     for (const match of value.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
       const inner = match[1];
-      const token = match[0];
+      const matchIndex = match.index ?? 0;
 
-      if (inner === undefined || token === undefined) continue;
+      if (inner === undefined) continue;
 
-      replaced = replaced.replace(token, resolveValue(inner, seen));
+      replaced += value.slice(cursor, matchIndex);
+      const expansion = resolveValue(inner, nextSeen, memoByDepth, budget, remainingDepth - 1);
+      if (replaced.length + expansion.length > MAX_RESOLVED_LENGTH) {
+        replaced = (replaced + expansion).slice(0, MAX_RESOLVED_LENGTH);
+        cursor = value.length;
+        break;
+      }
+      replaced += expansion;
+      cursor = matchIndex + match[0].length;
     }
 
-    resolved.set(name, replaced);
+    if (cursor < value.length) {
+      replaced += value.slice(cursor);
+    }
+
+    if (replaced.length > MAX_RESOLVED_LENGTH) {
+      replaced = replaced.slice(0, MAX_RESOLVED_LENGTH);
+    }
+
+    if (budget.steps < MAX_RESOLVE_STEPS_PER_TOKEN) {
+      memoByDepth.set(cacheKey, replaced);
+    }
+    if (remainingDepth === MAX_RESOLVE_DEPTH) {
+      resolved.set(name, replaced);
+    }
 
     return replaced;
   };
 
-  for (const name of raw.keys()) resolveValue(name, new Set());
+  for (const name of raw.keys()) resolveValue(name, new Set(), new Map(), { steps: 0 });
 
   const byValue = new Map<string, string[]>();
 
@@ -246,6 +287,30 @@ function finding(rule: string, source: string, message: string) {
   return { rule, source, message } satisfies FrameLintFinding;
 }
 
+function guardrailSectionsText(designMd: string) {
+  const sections: string[] = [];
+  for (const heading of ["## Guardrails", "## Rejected looks"]) {
+    const part = designMd.split(heading)[1];
+    if (part !== undefined) {
+      sections.push(part.split(/\n##\s+/)[0] ?? part);
+    }
+  }
+  return sections.length > 0 ? sections.join("\n") : designMd;
+}
+
+export function designRejectsHex(designMd: string, hex: string) {
+  const needle = hex.toLowerCase();
+  const negative = /\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i;
+
+  for (const line of guardrailSectionsText(designMd).split("\n")) {
+    if (line.toLowerCase().includes(needle) && negative.test(line)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function frameLintFindings(input: {
   readonly html: string;
   readonly inspect: InspectFrame;
@@ -258,11 +323,28 @@ export function frameLintFindings(input: {
   for (const needle of input.sources.unslopNeedles) {
     if (needle === "·" || needle === "•" || needle === "/" || needle === "|") continue;
 
+    if (input.sources.allowedFamilies.has(needle.toLowerCase())) continue;
+
     if (needle === "01" || needle === "02") {
       if (new RegExp(`(?:^|[^\\d])${needle}(?:\\s*//|\\s*</)`, "m").test(input.html)) {
         findings.push(finding("unslop", "skills/unslop-ui/SKILL.md", `false step marker ${needle}`));
       }
 
+      continue;
+    }
+
+    if (needle.toLowerCase() === "inter") {
+      const allFamilies = [
+        ...extractFontFamilies(input.html),
+        ...(inspect.design.fonts ?? []),
+      ].flatMap((decl) =>
+        decl.split(",").map((part) => part.replace(/["']/g, "").trim().toLowerCase()),
+      );
+      if (allFamilies.includes("inter")) {
+        findings.push(
+          finding("unslop", "skills/unslop-ui/SKILL.md", `matched unslop needle ${needle}`),
+        );
+      }
       continue;
     }
 
@@ -274,14 +356,14 @@ export function frameLintFindings(input: {
   }
 
   if (
-    input.sources.designMd.includes("#000000") &&
+    designRejectsHex(input.sources.designMd, "#000000") &&
     /#000000\b|#000\b|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(text)
   ) {
     findings.push(finding("design", "DESIGN.md", "pure #000000 is rejected"));
   }
 
   if (
-    input.sources.designMd.includes("#ffffff") &&
+    designRejectsHex(input.sources.designMd, "#ffffff") &&
     /#ffffff\b|#fff\b|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)/i.test(text)
   ) {
     findings.push(finding("design", "DESIGN.md", "pure #ffffff is rejected"));

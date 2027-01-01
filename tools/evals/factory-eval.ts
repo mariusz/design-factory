@@ -9,6 +9,7 @@ import { validateDesignPickFile } from "../canvas/design-pick.ts";
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
 import { runDelivery } from "../delivery/budget.ts";
 import { loadDesignSystemComponents, validateDesignSystemComponents } from "../design-system/components.ts";
+import { isLocalSkeletonMode } from "../design-system/source.ts";
 import { validateFactory } from "../factory/validate.ts";
 import { lintRepo } from "../lint.ts";
 
@@ -123,11 +124,13 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
   const html = read(root, "example/dashboard.html");
   const dsCss = read(root, "design-system.css");
-  const pickYaml = parse(read(root, "specs/design-picks/dashboard.yaml")) as {
-    tokens?: unknown;
-  };
-  const declaredTokens = Array.isArray(pickYaml.tokens)
-    ? pickYaml.tokens.filter((item): item is string => typeof item === "string")
+  const pickYaml: unknown = parse(read(root, "specs/design-picks/dashboard.yaml"));
+  const rawTokens =
+    pickYaml !== null && typeof pickYaml === "object" && "tokens" in pickYaml
+      ? pickYaml.tokens
+      : undefined;
+  const declaredTokens = Array.isArray(rawTokens)
+    ? rawTokens.filter((item): item is string => typeof item === "string")
     : [];
 
   const details: string[] = [];
@@ -138,7 +141,7 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
       design: {
         colors: [],
         backgrounds: [],
-        fonts: ['"Public Sans", sans-serif', '"Newsreader", serif'],
+        fonts: [...sources.allowedFamilies],
         fontSizes: [],
         radii: [],
         shadows: [],
@@ -330,7 +333,7 @@ function evalDesignSystemKit(root: string): EvalResult {
       design: {
         colors: [],
         backgrounds: [],
-        fonts: ['"Public Sans", sans-serif', '"Newsreader", serif'],
+        fonts: [...sources.allowedFamilies],
         fontSizes: [],
         radii: [],
         shadows: [],
@@ -381,17 +384,39 @@ function evalDesignSystemKit(root: string): EvalResult {
   };
 }
 
+function evalActiveDesignSystemComponents(root: string): EvalResult {
+  const details = validateDesignSystemComponents(root);
+  const componentCount = details.length === 0 ? loadDesignSystemComponents(root).length : 0;
+
+  return {
+    id: "active-design-system-components",
+    name: "Onboarded design system component bundles pass Spectacular & token validation",
+    passed: details.length === 0,
+    summary:
+      details.length === 0
+        ? `${componentCount} component bundles clean (0 lint/schema findings)`
+        : `${details.length} component validation failures`,
+    details,
+  };
+}
+
 export function runFactoryEvals(root: string = ROOT): EvalSuiteReport {
-  const results: EvalResult[] = [
-    evalSlopFilterRejectsRound1(root),
-    evalSlopFilterPassesRound2(root),
-    evalPickRecordContract(root),
-    evalBuiltScreenCompliance(root),
-    evalBuiltScreenSpecContract(root),
-    evalDesignSystemKit(root),
-    evalDeliveryGuardrails(),
-    evalFactoryAndPrivacyGate(root),
-  ];
+  const results: EvalResult[] = isLocalSkeletonMode(root)
+    ? [
+        evalSlopFilterRejectsRound1(root),
+        evalSlopFilterPassesRound2(root),
+        evalPickRecordContract(root),
+        evalBuiltScreenCompliance(root),
+        evalBuiltScreenSpecContract(root),
+        evalDesignSystemKit(root),
+        evalDeliveryGuardrails(),
+        evalFactoryAndPrivacyGate(root),
+      ]
+    : [
+        evalActiveDesignSystemComponents(root),
+        evalDeliveryGuardrails(),
+        evalFactoryAndPrivacyGate(root),
+      ];
 
   const passed = results.filter((item) => item.passed).length;
   return {

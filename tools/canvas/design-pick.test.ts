@@ -5,15 +5,17 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { validateDesignPickFile, validateDesignPickRecords } from "./design-pick.ts";
+import { isLocalSkeletonMode } from "../design-system/source.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+const localSkeleton = isLocalSkeletonMode(root);
 
 const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
 
 const examplePath = path.join(root, "specs/design-picks/example.yaml");
 
 describe("design pick records", () => {
-  it("accepts the documented example", () => {
+  it.runIf(localSkeleton)("accepts the documented example", () => {
     expect(validateDesignPickFile(examplePath, { root, tokensCss })).toEqual([]);
   });
 

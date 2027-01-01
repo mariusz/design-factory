@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { extractDefinedTokens, TOKEN_NAME_PATTERN } from "../design-system/tokens.ts";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const TASK_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-const TOKEN_NAME = /^--[a-z][\w-]*$/;
 
 const PICK_STATUSES = ["approved", "done"] as const;
 
@@ -42,13 +42,6 @@ type DesignPickContext = {
   readonly root: string;
   readonly tokensCss: string;
 };
-
-const definedTokens = (tokensCss: string) =>
-  new Set(
-    [...tokensCss.matchAll(/(?<![\w-])(--[a-z][\w-]*)\s*:/g)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
-  );
 
 const isPickStatus = (value: string) => PICK_STATUSES.some((status) => status === value);
 
@@ -104,10 +97,10 @@ function designPickFindings(record: z.infer<typeof loosePickSchema>, context: De
     }
   }
 
-  const defined = definedTokens(context.tokensCss);
+  const defined = extractDefinedTokens(context.tokensCss);
 
   for (const token of tokens) {
-    if (!TOKEN_NAME.test(token)) {
+    if (!TOKEN_NAME_PATTERN.test(token)) {
       findings.push(`tokens: ${token} is not a CSS custom property name`);
     } else if (!defined.has(token)) {
       findings.push(`tokens: ${token} is not defined in tokens.css`);

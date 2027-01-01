@@ -8,7 +8,7 @@
 
 .ds-bar-row {
   display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr) 4.5rem;
+  grid-template-columns: var(--bar-label-width) minmax(0, 1fr) var(--bar-value-width);
   align-items: center;
   gap: var(--space-3);
   font-size: var(--font-size-sm);

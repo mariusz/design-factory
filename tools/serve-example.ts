@@ -1,7 +1,17 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type OutgoingHttpHeaders, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+export type ExampleRequest = {
+  readonly url?: string | undefined;
+  readonly method?: string | undefined;
+};
+
+export type ExampleResponse = {
+  writeHead(statusCode: number, headers?: OutgoingHttpHeaders): unknown;
+  end(chunk?: string | Buffer): unknown;
+};
 
 const DEFAULT_PORT = 4173;
 const HOST = "127.0.0.1";
@@ -18,7 +28,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
 };
 
-function sendError(res: ServerResponse, status: number, message: string, extraHeaders?: Record<string, string>): void {
+function sendError(res: ExampleResponse, status: number, message: string, extraHeaders?: Record<string, string>): void {
   const body = `${message}\n`;
   res.writeHead(status, {
     "Content-Type": "text/plain; charset=utf-8",
@@ -113,14 +123,12 @@ function hasTraversal(decodedPath: string): boolean {
   return decodedPath.split("/").some((segment) => segment === "..");
 }
 
-/**
- * Creates a hardened local-only static HTTP server that serves `/example/` and `/tokens.css`
- * from `root` while rejecting path traversal, non-allowlisted files, and non-GET/HEAD methods.
- */
-export function createExampleServer(root: string): Server {
+export function createExampleRequestHandler(
+  root: string,
+): (req: ExampleRequest, res: ExampleResponse) => void {
   const repoRoot = realpathSync(root);
 
-  return createServer((req: IncomingMessage, res: ServerResponse) => {
+  return (req: ExampleRequest, res: ExampleResponse) => {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "HEAD") {
       sendError(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
@@ -163,10 +171,16 @@ export function createExampleServer(root: string): Server {
     const contentType = CONTENT_TYPES[ext] ?? "application/octet-stream";
     const body = readFileSync(filePath);
 
+    const isDesignSystemRoute = decodedPath.startsWith("/design-system/");
+    const csp = isDesignSystemRoute
+      ? "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      : "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
     res.writeHead(200, {
       "Content-Type": contentType,
       "Content-Length": body.byteLength,
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": csp,
       "Cache-Control": "no-store",
     });
 
@@ -176,11 +190,19 @@ export function createExampleServer(root: string): Server {
     }
 
     res.end(body);
-  });
+  };
+}
+
+/**
+ * Creates a hardened local-only static HTTP server that serves `/example/` and `/tokens.css`
+ * from `root` while rejecting path traversal, non-allowlisted files, and non-GET/HEAD methods.
+ */
+export function createExampleServer(root: string): Server {
+  return createServer(createExampleRequestHandler(root));
 }
 
 function parsePort(argv: string[], env: NodeJS.ProcessEnv): number {
-  let rawPort: string | undefined = env.PORT;
+  let rawPort: string | undefined = env["PORT"];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];

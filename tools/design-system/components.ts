@@ -6,17 +6,20 @@ import { validateDocument } from "@directededges/specs-schema-core";
 import { parse } from "yaml";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
+import { isRecord } from "./ir.ts";
+import { loadDesignSystemSource } from "./source.ts";
+import { extractReferencedCssTokens, extractRootTokenMap } from "./tokens.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const REQUIRED_FILES = [
+const CORE_REQUIRED_FILES = ["spec.yaml", "guidelines.yaml", "description.md"] as const;
+
+const LOCAL_REQUIRED_FILES = [
   "component.html",
   "component.css",
-  "spec.yaml",
-  "guidelines.yaml",
-  "description.md",
+  ...CORE_REQUIRED_FILES,
 ] as const;
 
 const COMPONENT_GUIDELINE_SECTIONS = [
@@ -42,20 +45,6 @@ export type SpectacularComponentSpec = {
   readonly [key: string]: unknown;
 };
 
-type GuidelineReference = {
-  readonly to?: string;
-  readonly href?: string;
-};
-
-type GuidelineEntry = {
-  readonly statement: string;
-  readonly level: string;
-  readonly alternatives?: readonly GuidelineReference[];
-  readonly instead?: string;
-  readonly checkedBy?: string;
-  readonly checks?: readonly GuidelineReference[];
-};
-
 export type SpectacularGuidelinesDoc = {
   readonly meta?: {
     readonly concern?: string;
@@ -67,27 +56,85 @@ export type SpectacularGuidelinesDoc = {
 export type DesignSystemComponent = {
   readonly slug: string;
   readonly dir: string;
-  readonly html: string;
-  readonly css: string;
+  readonly html?: string;
+  readonly css?: string;
   readonly spec: SpectacularComponentSpec;
   readonly guidelines: SpectacularGuidelinesDoc;
   readonly description: string;
 };
 
-function definedTokens(tokensCss: string): Set<string> {
-  return new Set(
-    [...tokensCss.matchAll(/(?<![\w-])(--[a-z][\w-]*)\s*:/g)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
+export type ValidateComponentsOptions = {
+  readonly repoRoot?: string;
+};
+
+function isAnatomyMap(
+  value: unknown,
+): value is Readonly<Record<string, { readonly type: unknown; readonly instanceOf?: unknown }>> {
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => isRecord(item) && "type" in item);
+}
+
+function isSpectacularComponentSpec(value: unknown): value is SpectacularComponentSpec {
+  if (!isRecord(value)) return false;
+  const props = value["props"];
+  const variants = value["variants"];
+  return (
+    typeof value["title"] === "string" &&
+    isAnatomyMap(value["anatomy"]) &&
+    isRecord(value["default"]) &&
+    (props === undefined || isRecord(props)) &&
+    (variants === undefined || (Array.isArray(variants) && variants.every((item) => isRecord(item))))
   );
 }
 
-function referencedCssTokens(css: string): Set<string> {
-  return new Set(
-    [...css.matchAll(/var\(\s*(--[a-z][\w-]*)\b/g)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
-  );
+function isSpectacularGuidelinesDoc(value: unknown): value is SpectacularGuidelinesDoc {
+  if (!isRecord(value)) return false;
+  const meta = value["meta"];
+  if (meta !== undefined) {
+    if (!isRecord(meta)) return false;
+    if (meta["concern"] !== undefined && typeof meta["concern"] !== "string") return false;
+    if (meta["status"] !== undefined && typeof meta["status"] !== "string") return false;
+  }
+  return true;
+}
+
+function extractRefTargets(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const targets: string[] = [];
+  for (const item of value) {
+    if (isRecord(item) && typeof item["to"] === "string") {
+      targets.push(item["to"]);
+    }
+  }
+  return targets;
+}
+
+function extractGuidelineSectionRefs(value: unknown): {
+  readonly count: number;
+  readonly alternativeTargets: readonly string[];
+  readonly checkTargets: readonly string[];
+} | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const alternativeTargets: string[] = [];
+  const checkTargets: string[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    alternativeTargets.push(...extractRefTargets(item["alternatives"]));
+    checkTargets.push(...extractRefTargets(item["checks"]));
+  }
+  return { count: value.length, alternativeTargets, checkTargets };
+}
+
+function existsContainedTarget(baseDir: string, relativePath: string): boolean {
+  const candidate = path.resolve(baseDir, relativePath);
+  if (!existsSync(candidate)) return false;
+  try {
+    const realBase = realpathSync(baseDir);
+    const realCandidate = realpathSync(candidate);
+    return realCandidate !== realBase && realCandidate.startsWith(`${realBase}${path.sep}`);
+  } catch {
+    return false;
+  }
 }
 
 function collectSpecTokens(value: unknown, tokens: Set<string>): void {
@@ -95,13 +142,12 @@ function collectSpecTokens(value: unknown, tokens: Set<string>): void {
     for (const item of value) collectSpecTokens(item, tokens);
     return;
   }
-  if (value === null || typeof value !== "object") return;
+  if (!isRecord(value)) return;
 
-  const record = value as Record<string, unknown>;
-  if (typeof record.$token === "string") {
-    tokens.add(record.$token);
+  if (typeof value["$token"] === "string") {
+    tokens.add(value["$token"]);
   }
-  for (const child of Object.values(record)) {
+  for (const child of Object.values(value)) {
     collectSpecTokens(child, tokens);
   }
 }
@@ -127,12 +173,24 @@ function listComponentSlugs(root: string): string[] {
 }
 
 export function loadDesignSystemComponents(root: string = ROOT): DesignSystemComponent[] {
+  const source = loadDesignSystemSource(root);
+  const relaxedMarkup = source?.mode === "connected" || source?.mode === "imported";
   const components: DesignSystemComponent[] = [];
 
   for (const slug of listComponentSlugs(root)) {
     const dir = path.join(root, "design-system/components", slug);
-    const html = readFileSync(path.join(dir, "component.html"), "utf8");
-    const css = readFileSync(path.join(dir, "component.css"), "utf8");
+    const htmlPath = path.join(dir, "component.html");
+    const cssPath = path.join(dir, "component.css");
+    const html = existsSync(htmlPath)
+      ? readFileSync(htmlPath, "utf8")
+      : relaxedMarkup
+        ? undefined
+        : readFileSync(htmlPath, "utf8");
+    const css = existsSync(cssPath)
+      ? readFileSync(cssPath, "utf8")
+      : relaxedMarkup
+        ? undefined
+        : readFileSync(cssPath, "utf8");
     const rawSpec = readFileSync(path.join(dir, "spec.yaml"), "utf8");
     const rawGuidelines = readFileSync(path.join(dir, "guidelines.yaml"), "utf8");
     const description = readFileSync(path.join(dir, "description.md"), "utf8");
@@ -155,13 +213,20 @@ export function loadDesignSystemComponents(root: string = ROOT): DesignSystemCom
       throw new Error(`Invalid guidelines.yaml for ${slug}: ${detail}`);
     }
 
+    if (!isSpectacularComponentSpec(parsedSpec)) {
+      throw new Error(`Invalid spec.yaml for ${slug}: unexpected document shape`);
+    }
+    if (!isSpectacularGuidelinesDoc(parsedGuidelines)) {
+      throw new Error(`Invalid guidelines.yaml for ${slug}: unexpected document shape`);
+    }
+
     components.push({
       slug,
       dir,
-      html,
-      css,
-      spec: parsedSpec as SpectacularComponentSpec,
-      guidelines: parsedGuidelines as SpectacularGuidelinesDoc,
+      ...(html !== undefined ? { html } : {}),
+      ...(css !== undefined ? { css } : {}),
+      spec: parsedSpec,
+      guidelines: parsedGuidelines,
       description,
     });
   }
@@ -169,24 +234,37 @@ export function loadDesignSystemComponents(root: string = ROOT): DesignSystemCom
   return components;
 }
 
-export function validateDesignSystemComponents(root: string = ROOT): string[] {
+export function validateDesignSystemComponents(
+  root: string = ROOT,
+  options: ValidateComponentsOptions = {},
+): string[] {
   const findings: string[] = [];
+  const checkRoot = options.repoRoot ?? root;
+
+  let relaxedMarkup = false;
+  try {
+    const source = loadDesignSystemSource(root);
+    relaxedMarkup = source?.mode === "connected" || source?.mode === "imported";
+  } catch (error) {
+    findings.push(error instanceof Error ? error.message : String(error));
+  }
+
   const slugs = listComponentSlugs(root);
 
   if (slugs.length === 0) {
-    return ["design-system/components: no component bundles found"];
+    return [...findings, "design-system/components: no component bundles found"];
   }
 
   const slugSet = new Set(slugs);
   const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
-  const validTokens = definedTokens(tokensCss);
+  const validTokens = new Set(extractRootTokenMap(tokensCss).keys());
   const lintSources = loadFrameLintSources(root);
   const syntheticInspect = parseInspectFrame(
     JSON.stringify({
       design: {
         colors: [],
         backgrounds: [],
-        fonts: ['"Public Sans", sans-serif', '"Newsreader", serif'],
+        fonts: [...lintSources.allowedFamilies],
         fontSizes: [],
         radii: [],
         shadows: [],
@@ -194,6 +272,8 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
       },
     }),
   );
+
+  const requiredFiles = relaxedMarkup ? CORE_REQUIRED_FILES : LOCAL_REQUIRED_FILES;
 
   for (const slug of slugs) {
     const prefix = `design-system/components/${slug}`;
@@ -208,7 +288,7 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
     }
 
     let missingRequired = false;
-    for (const fileName of REQUIRED_FILES) {
+    for (const fileName of requiredFiles) {
       const filePath = path.join(dir, fileName);
       if (!existsSync(filePath)) {
         findings.push(`${prefix}: missing required file ${fileName}`);
@@ -221,8 +301,20 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
 
     if (missingRequired) continue;
 
-    const html = readFileSync(path.join(dir, "component.html"), "utf8");
-    const css = readFileSync(path.join(dir, "component.css"), "utf8");
+    const htmlPath = path.join(dir, "component.html");
+    const cssPath = path.join(dir, "component.css");
+    const hasHtml = existsSync(htmlPath);
+    const hasCss = existsSync(cssPath);
+    const html = hasHtml ? readFileSync(htmlPath, "utf8") : undefined;
+    const css = hasCss ? readFileSync(cssPath, "utf8") : undefined;
+
+    if (html !== undefined && html.trim().length === 0) {
+      findings.push(`${prefix}/component.html: file must not be empty`);
+    }
+    if (css !== undefined && css.trim().length === 0) {
+      findings.push(`${prefix}/component.css: file must not be empty`);
+    }
+
     const description = readFileSync(path.join(dir, "description.md"), "utf8");
     const rawSpec = readFileSync(path.join(dir, "spec.yaml"), "utf8");
     const rawGuidelines = readFileSync(path.join(dir, "guidelines.yaml"), "utf8");
@@ -249,23 +341,27 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
       }
 
       if (specResult.valid) {
-        const spec = parsedSpec as SpectacularComponentSpec;
-        const specTokens = new Set<string>();
-        collectSpecTokens(spec, specTokens);
+        if (!isSpectacularComponentSpec(parsedSpec)) {
+          findings.push(`${prefix}/spec.yaml: unexpected component spec structure`);
+        } else {
+          const spec = parsedSpec;
+          const specTokens = new Set<string>();
+          collectSpecTokens(spec, specTokens);
 
-        if (specTokens.size === 0) {
-          findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
-        }
-
-        for (const token of specTokens) {
-          if (!validTokens.has(token)) {
-            findings.push(`${prefix}/spec.yaml: token ${token} is not defined in tokens.css`);
+          if (!relaxedMarkup && specTokens.size === 0) {
+            findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
           }
-        }
 
-        for (const ref of collectSpecInstanceRefs(spec)) {
-          if (!slugSet.has(ref)) {
-            findings.push(`${prefix}/spec.yaml: instanceOf "${ref}" does not match a known component`);
+          for (const token of specTokens) {
+            if (!validTokens.has(token)) {
+              findings.push(`${prefix}/spec.yaml: token ${token} is not defined in tokens.css`);
+            }
+          }
+
+          for (const ref of collectSpecInstanceRefs(spec)) {
+            if (!slugSet.has(ref)) {
+              findings.push(`${prefix}/spec.yaml: instanceOf "${ref}" does not match a known component`);
+            }
           }
         }
       }
@@ -289,66 +385,95 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
       }
 
       if (guidelinesResult.valid) {
-        const guidelines = parsedGuidelines as SpectacularGuidelinesDoc;
-        const concern = guidelines.meta?.concern;
-        if (concern !== slug) {
-          findings.push(
-            `${prefix}/guidelines.yaml: meta.concern (${concern ?? "missing"}) must match folder slug (${slug})`,
-          );
-        }
+        if (!isSpectacularGuidelinesDoc(parsedGuidelines)) {
+          findings.push(`${prefix}/guidelines.yaml: unexpected guidelines structure`);
+        } else {
+          const guidelines = parsedGuidelines;
+          const concern = guidelines.meta?.concern;
+          if (concern !== slug) {
+            findings.push(
+              `${prefix}/guidelines.yaml: meta.concern (${concern ?? "missing"}) must match folder slug (${slug})`,
+            );
+          }
 
-        let entryCount = 0;
-        for (const section of COMPONENT_GUIDELINE_SECTIONS) {
-          const entries = guidelines[section] as readonly GuidelineEntry[] | undefined;
-          if (!Array.isArray(entries)) continue;
-          entryCount += entries.length;
+          let entryCount = 0;
+          for (const section of COMPONENT_GUIDELINE_SECTIONS) {
+            const sectionRefs = extractGuidelineSectionRefs(guidelines[section]);
+            if (sectionRefs === undefined) continue;
+            entryCount += sectionRefs.count;
 
-          for (const entry of entries) {
-            for (const alt of entry.alternatives ?? []) {
-              if (alt.to !== undefined && !slugSet.has(alt.to)) {
+            for (const altTo of sectionRefs.alternativeTargets) {
+              if (!slugSet.has(altTo)) {
                 findings.push(
-                  `${prefix}/guidelines.yaml: alternative "${alt.to}" does not match a known component`,
+                  `${prefix}/guidelines.yaml: alternative "${altTo}" does not match a known component`,
                 );
               }
             }
-            for (const check of entry.checks ?? []) {
-              if (check.to !== undefined && !existsSync(path.join(root, check.to))) {
+            for (const checkTo of sectionRefs.checkTargets) {
+              if (path.isAbsolute(checkTo) || checkTo.includes("\\") || checkTo.includes("\0")) {
                 findings.push(
-                  `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" must be a safe repo-relative path`,
+                );
+                continue;
+              }
+              const normalizedTarget = path.posix.normalize(checkTo.replace(/^\.\//, ""));
+              if (normalizedTarget === "." || normalizedTarget === ".." || normalizedTarget.startsWith("../")) {
+                findings.push(
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" must stay inside the repository`,
+                );
+                continue;
+              }
+              const isStagedTarget =
+                normalizedTarget === "tokens.css" ||
+                normalizedTarget === "DESIGN.md" ||
+                normalizedTarget.startsWith("design-system/");
+              const existsInTarget = isStagedTarget
+                ? existsContainedTarget(root, normalizedTarget)
+                : existsContainedTarget(root, normalizedTarget) ||
+                  existsContainedTarget(checkRoot, normalizedTarget);
+              if (!existsInTarget) {
+                findings.push(
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" does not exist in the repository`,
                 );
               }
             }
           }
-        }
 
-        if (entryCount === 0) {
-          findings.push(`${prefix}/guidelines.yaml: must define at least one guideline rule`);
+          if (entryCount === 0) {
+            findings.push(`${prefix}/guidelines.yaml: must define at least one guideline rule`);
+          }
         }
       }
     }
 
-    const cssTokens = referencedCssTokens(css);
-    if (cssTokens.size === 0) {
-      findings.push(`${prefix}/component.css: must consume at least one token from tokens.css`);
-    }
-    for (const token of cssTokens) {
-      if (!validTokens.has(token)) {
-        findings.push(`${prefix}/component.css: token ${token} is not defined in tokens.css`);
+    if (css !== undefined && css.trim().length > 0) {
+      const cssTokens = extractReferencedCssTokens(css);
+      if (cssTokens.size === 0) {
+        findings.push(`${prefix}/component.css: must consume at least one token from tokens.css`);
+      }
+      for (const token of cssTokens) {
+        if (!validTokens.has(token)) {
+          findings.push(`${prefix}/component.css: token ${token} is not defined in tokens.css`);
+        }
+      }
+
+      const rawHexes = [...css.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
+      if (rawHexes.length > 0) {
+        findings.push(`${prefix}/component.css: contains raw hex color(s): ${rawHexes.join(", ")}`);
       }
     }
 
-    const rawHexes = [...css.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
-    if (rawHexes.length > 0) {
-      findings.push(`${prefix}/component.css: contains raw hex color(s): ${rawHexes.join(", ")}`);
-    }
-
-    const lintFindings = frameLintFindings({
-      html: `<!doctype html><html lang="en"><head><style>${css}</style></head><body>${html}</body></html>`,
-      inspect: syntheticInspect,
-      sources: lintSources,
-    });
-    for (const item of lintFindings) {
-      findings.push(`${prefix}: frame-lint ${item.rule}: ${item.message}`);
+    if ((html !== undefined && html.trim().length > 0) || (css !== undefined && css.trim().length > 0)) {
+      const styleBlock = css !== undefined ? `<style>${css}</style>` : "";
+      const bodyMarkup = html ?? "";
+      const lintFindings = frameLintFindings({
+        html: `<!doctype html><html lang="en"><head>${styleBlock}</head><body>${bodyMarkup}</body></html>`,
+        inspect: syntheticInspect,
+        sources: lintSources,
+      });
+      for (const item of lintFindings) {
+        findings.push(`${prefix}: frame-lint ${item.rule}: ${item.message}`);
+      }
     }
   }
 

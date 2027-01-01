@@ -88,9 +88,24 @@ Load the canvas guide, draw the round, then save each frame's HTML and inspect o
 
 To use another canvas, point those workers at that canvas's MCP server, or save HTML and inspect-shaped JSON by hand. Keep the pick record fields the same.
 
-## Adapt the example design system
+## Adapt or onboard an existing design system
 
-Replace:
+Use the automated onboarding skill ([`skills/setup-design-system/SKILL.md`](skills/setup-design-system/SKILL.md)) and CLI (`npm run setup-design-system`) to import tokens and components from Figma, Storybook, or an installed/local component library (defaults to `--dry-run`; pass `--apply` to stage, validate, and write):
+
+```sh
+# Figma (W3C DTCG JSON, Figma Variables JSON, canonical IR from Figma MCP, or live --file-key with FIGMA_TOKEN)
+npm run setup-design-system -- --source figma --input <tokens.json> [--apply]
+
+# Storybook (index.json / stories.json from a local dir or live URL + CSS/JSON tokens)
+npm run setup-design-system -- --source storybook --storybook-dir <storybook-static> --tokens <tokens.css> [--apply]
+
+# Connected component library (npm package in node_modules or repo-relative local path — no source copied)
+npm run setup-design-system -- --source library --package <pkg-name> [--apply]
+```
+
+Onboarding writes non-secret provenance and library bindings to `design-system/source.yaml`, updates managed sections in `tokens.css` and `DESIGN.md`, and scaffolds valid Spectacular contracts in `design-system/components/`.
+
+Or replace the example files manually:
 
 - [`tokens.css`](tokens.css) — the token source of truth
 - [`design-system.css`](design-system.css) & [`design-system/`](design-system/README.md) — base components and layout templates the design agent composes from
