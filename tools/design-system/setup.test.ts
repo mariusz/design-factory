@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { runFactoryEvals } from "../evals/factory-eval.ts";
 import { lintRepo } from "../lint.ts";
@@ -62,7 +63,9 @@ describe("setup-design-system CLI", () => {
         "--json",
       ]);
       expect(libApply.status).toBe(0);
-      const libJson = JSON.parse(libApply.stdout) as { ok: boolean; applied: boolean; mode: string };
+      const libJson = z
+        .object({ ok: z.boolean(), applied: z.boolean(), mode: z.string() })
+        .parse(JSON.parse(libApply.stdout));
       expect(libJson.ok).toBe(true);
       expect(libJson.applied).toBe(true);
       expect(libJson.mode).toBe("connected");
@@ -79,7 +82,9 @@ describe("setup-design-system CLI", () => {
         "--json",
       ]);
       expect(second.status).toBe(0);
-      const secondJson = JSON.parse(second.stdout) as { plan: { creates: string[]; updates: string[] } };
+      const secondJson = z
+        .object({ plan: z.object({ creates: z.array(z.string()), updates: z.array(z.string()) }) })
+        .parse(JSON.parse(second.stdout));
       expect(secondJson.plan.creates).toEqual([]);
       expect(secondJson.plan.updates).toEqual([]);
 

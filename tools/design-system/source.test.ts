@@ -27,7 +27,7 @@ library:
 
     expect(connected.mode).toBe("connected");
     expect(connected.tokens?.kind).toBe("figma");
-    expect(connected.library?.components?.button?.exportName).toBe("Button");
+    expect(connected.library?.components?.["button"]?.exportName).toBe("Button");
 
     const local = parseDesignSystemSource(`
 schemaVersion: "1"
@@ -107,8 +107,8 @@ library:
       importPath: "@acme/ui"
       exportName: Password
 `);
-    expect(valid.library?.components?.token?.exportName).toBe("Token");
-    expect(valid.library?.components?.password?.exportName).toBe("Password");
+    expect(valid.library?.components?.["token"]?.exportName).toBe("Token");
+    expect(valid.library?.components?.["password"]?.exportName).toBe("Password");
 
     expect(() =>
       parseDesignSystemSource(`

@@ -7,11 +7,7 @@ import { parse } from "yaml";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
 import { loadDesignSystemSource } from "./source.ts";
-import {
-  extractDefinedTokens,
-  extractReferencedCssTokens,
-  extractRootTokenMap,
-} from "./tokens.ts";
+import { extractReferencedCssTokens, extractRootTokenMap } from "./tokens.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -84,18 +80,79 @@ export type ValidateComponentsOptions = {
   readonly repoRoot?: string;
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isAnatomyMap(
+  value: unknown,
+): value is Readonly<Record<string, { readonly type: unknown; readonly instanceOf?: unknown }>> {
+  if (!isPlainRecord(value)) return false;
+  return Object.values(value).every((item) => isPlainRecord(item) && "type" in item);
+}
+
+function isSpectacularComponentSpec(value: unknown): value is SpectacularComponentSpec {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value["title"] === "string" &&
+    isAnatomyMap(value["anatomy"]) &&
+    isPlainRecord(value["default"])
+  );
+}
+
+function isSpectacularGuidelinesDoc(value: unknown): value is SpectacularGuidelinesDoc {
+  if (!isPlainRecord(value)) return false;
+  const meta = value["meta"];
+  if (meta !== undefined && !isPlainRecord(meta)) return false;
+  return true;
+}
+
+function extractGuidelineReferences(value: unknown): readonly GuidelineReference[] {
+  if (!Array.isArray(value)) return [];
+  const refs: GuidelineReference[] = [];
+  for (const item of value) {
+    if (!isPlainRecord(item)) continue;
+    const to = typeof item["to"] === "string" ? item["to"] : undefined;
+    const href = typeof item["href"] === "string" ? item["href"] : undefined;
+    refs.push({
+      ...(to !== undefined ? { to } : {}),
+      ...(href !== undefined ? { href } : {}),
+    });
+  }
+  return refs;
+}
+
+function extractGuidelineEntries(value: unknown): readonly GuidelineEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: GuidelineEntry[] = [];
+  for (const item of value) {
+    if (!isPlainRecord(item)) continue;
+    if (typeof item["statement"] !== "string" || typeof item["level"] !== "string") continue;
+    const alternatives = extractGuidelineReferences(item["alternatives"]);
+    const checks = extractGuidelineReferences(item["checks"]);
+    entries.push({
+      statement: item["statement"],
+      level: item["level"],
+      ...(alternatives.length > 0 ? { alternatives } : {}),
+      ...(typeof item["instead"] === "string" ? { instead: item["instead"] } : {}),
+      ...(typeof item["checkedBy"] === "string" ? { checkedBy: item["checkedBy"] } : {}),
+      ...(checks.length > 0 ? { checks } : {}),
+    });
+  }
+  return entries;
+}
+
 function collectSpecTokens(value: unknown, tokens: Set<string>): void {
   if (Array.isArray(value)) {
     for (const item of value) collectSpecTokens(item, tokens);
     return;
   }
-  if (value === null || typeof value !== "object") return;
+  if (!isPlainRecord(value)) return;
 
-  const record = value as Record<string, unknown>;
-  if (typeof record.$token === "string") {
-    tokens.add(record.$token);
+  if (typeof value["$token"] === "string") {
+    tokens.add(value["$token"]);
   }
-  for (const child of Object.values(record)) {
+  for (const child of Object.values(value)) {
     collectSpecTokens(child, tokens);
   }
 }
@@ -161,13 +218,20 @@ export function loadDesignSystemComponents(root: string = ROOT): DesignSystemCom
       throw new Error(`Invalid guidelines.yaml for ${slug}: ${detail}`);
     }
 
+    if (!isSpectacularComponentSpec(parsedSpec)) {
+      throw new Error(`Invalid spec.yaml for ${slug}: unexpected document shape`);
+    }
+    if (!isSpectacularGuidelinesDoc(parsedGuidelines)) {
+      throw new Error(`Invalid guidelines.yaml for ${slug}: unexpected document shape`);
+    }
+
     components.push({
       slug,
       dir,
       ...(html !== undefined ? { html } : {}),
       ...(css !== undefined ? { css } : {}),
-      spec: parsedSpec as SpectacularComponentSpec,
-      guidelines: parsedGuidelines as SpectacularGuidelinesDoc,
+      spec: parsedSpec,
+      guidelines: parsedGuidelines,
       description,
     });
   }
@@ -198,8 +262,7 @@ export function validateDesignSystemComponents(
 
   const slugSet = new Set(slugs);
   const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
-  const rootTokens = new Set(extractRootTokenMap(tokensCss).keys());
-  const validTokens = rootTokens.size > 0 ? rootTokens : extractDefinedTokens(tokensCss);
+  const validTokens = new Set(extractRootTokenMap(tokensCss).keys());
   const lintSources = loadFrameLintSources(root);
   const syntheticInspect = parseInspectFrame(
     JSON.stringify({
@@ -282,8 +345,8 @@ export function validateDesignSystemComponents(
         );
       }
 
-      if (specResult.valid) {
-        const spec = parsedSpec as SpectacularComponentSpec;
+      if (specResult.valid && isSpectacularComponentSpec(parsedSpec)) {
+        const spec = parsedSpec;
         const specTokens = new Set<string>();
         collectSpecTokens(spec, specTokens);
 
@@ -322,8 +385,8 @@ export function validateDesignSystemComponents(
         );
       }
 
-      if (guidelinesResult.valid) {
-        const guidelines = parsedGuidelines as SpectacularGuidelinesDoc;
+      if (guidelinesResult.valid && isSpectacularGuidelinesDoc(parsedGuidelines)) {
+        const guidelines = parsedGuidelines;
         const concern = guidelines.meta?.concern;
         if (concern !== slug) {
           findings.push(
@@ -333,8 +396,8 @@ export function validateDesignSystemComponents(
 
         let entryCount = 0;
         for (const section of COMPONENT_GUIDELINE_SECTIONS) {
-          const entries = guidelines[section] as readonly GuidelineEntry[] | undefined;
-          if (!Array.isArray(entries)) continue;
+          const entries = extractGuidelineEntries(guidelines[section]);
+          if (entries === undefined) continue;
           entryCount += entries.length;
 
           for (const entry of entries) {

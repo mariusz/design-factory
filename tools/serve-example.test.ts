@@ -1,8 +1,12 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { OutgoingHttpHeaders } from "node:http";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { createExampleRequestHandler } from "./serve-example.ts";
+import {
+  createExampleRequestHandler,
+  type ExampleRequest,
+  type ExampleResponse,
+} from "./serve-example.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const handler = createExampleRequestHandler(root);
@@ -18,12 +22,13 @@ function sendInProcessRequest(reqPath: string, method = "GET"): ResponseResult {
   const headers: Record<string, string | string[] | undefined> = {};
   const chunks: Buffer[] = [];
 
-  const req = { url: reqPath, method } as IncomingMessage;
-  const res = {
-    writeHead(code: number, rawHeaders?: Record<string, string | number | string[]>) {
+  const req: ExampleRequest = { url: reqPath, method };
+  const res: ExampleResponse = {
+    writeHead(code: number, rawHeaders?: OutgoingHttpHeaders) {
       status = code;
       if (rawHeaders !== undefined) {
         for (const [key, value] of Object.entries(rawHeaders)) {
+          if (value === undefined) continue;
           headers[key.toLowerCase()] = Array.isArray(value) ? value : String(value);
         }
       }
@@ -35,7 +40,7 @@ function sendInProcessRequest(reqPath: string, method = "GET"): ResponseResult {
       }
       return res;
     },
-  } as unknown as ServerResponse;
+  };
 
   handler(req, res);
 

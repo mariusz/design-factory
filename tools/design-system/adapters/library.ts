@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
 import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
 import { NPM_PACKAGE_NAME_PATTERN } from "../source.ts";
@@ -19,18 +20,24 @@ export type LibraryAdapterOptions = {
   readonly componentsOnly?: boolean;
 };
 
-type PackageJsonShape = {
-  readonly name?: string;
-  readonly version?: string;
-  readonly style?: string;
-  readonly types?: string;
-  readonly typings?: string;
-  readonly main?: string;
-  readonly module?: string;
-  readonly exports?: unknown;
-  readonly peerDependencies?: Record<string, string>;
-  readonly dependencies?: Record<string, string>;
-};
+const packageJsonSchema = z.object({
+  name: z.string().optional(),
+  version: z.string().optional(),
+  style: z.string().optional(),
+  types: z.string().optional(),
+  typings: z.string().optional(),
+  main: z.string().optional(),
+  module: z.string().optional(),
+  exports: z.unknown().optional(),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
+  dependencies: z.record(z.string(), z.string()).optional(),
+});
+
+type PackageJsonShape = z.infer<typeof packageJsonSchema>;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 function assertContainedPath(root: string, candidate: string, label: string): string {
   if (path.isAbsolute(candidate) || candidate.includes("..")) {
@@ -80,14 +87,13 @@ function extractConditionalExportFile(
     if (!predicate(target)) return undefined;
     return resolveContainedPackageFile(pkgDir, target);
   }
-  if (typeof target === "object" && !Array.isArray(target)) {
-    const record = target as Record<string, unknown>;
+  if (isPlainRecord(target)) {
     const orderedKeys = [
-      ...preferredKeys.filter((k) => k in record),
-      ...Object.keys(record).filter((k) => !preferredKeys.includes(k)),
+      ...preferredKeys.filter((k) => k in target),
+      ...Object.keys(target).filter((k) => !preferredKeys.includes(k)),
     ];
     for (const key of orderedKeys) {
-      const found = extractConditionalExportFile(pkgDir, record[key], predicate, preferredKeys, depth + 1);
+      const found = extractConditionalExportFile(pkgDir, target[key], predicate, preferredKeys, depth + 1);
       if (found !== undefined) return found;
     }
   }
@@ -108,8 +114,8 @@ function discoverStylesheetEntry(
   const hasExportMap = pkg.exports !== null && pkg.exports !== undefined;
 
   // Prefer public exports CSS subpaths (string or conditional object) over internal pkg.style paths
-  if (hasExportMap && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-    for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
+  if (hasExportMap && isPlainRecord(pkg.exports)) {
+    for (const [subpath, target] of Object.entries(pkg.exports)) {
       if (subpath.startsWith("./") && subpath.endsWith(".css")) {
         const resolved = extractConditionalExportFile(pkgDir, target, (f) => f.endsWith(".css"));
         if (resolved !== undefined) {
@@ -239,12 +245,10 @@ function collectExportTypes(
     }
     return;
   }
-  if (typeof target === "object" && !Array.isArray(target)) {
-    const record = target as Record<string, unknown>;
-    const beforeSize = byFile.size;
-    // Prefer explicit "types" condition first; never probe unexported sibling JS files for explicit exports
-    if (typeof record.types === "string") {
-      const resolved = resolveContainedPackageFile(pkgDir, record.types);
+  if (isPlainRecord(target)) {
+    // Prefer explicit "types" paired with the selected runtime condition; never mix CJS-only types into ESM
+    if (typeof target["types"] === "string") {
+      const resolved = resolveContainedPackageFile(pkgDir, target["types"]);
       if (resolved !== undefined && !byFile.has(resolved)) {
         const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
         byFile.set(resolved, {
@@ -252,15 +256,23 @@ function collectExportTypes(
           ...(subpath !== undefined ? { subpath } : {}),
           ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
         });
+        return;
       }
     }
-    for (const [key, value] of Object.entries(record)) {
-      if (key === "types") continue;
+    const conditionOrder = ["import", "default", "require"];
+    const orderedKeys = [
+      ...conditionOrder.filter((k) => k in target && k !== "types"),
+      ...Object.keys(target).filter((k) => !conditionOrder.includes(k) && k !== "types"),
+    ];
+    for (const key of orderedKeys) {
+      const value = target[key];
+      const beforeSize = byFile.size;
       if (typeof value === "object" && value !== null) {
-        collectExportTypes(pkgDir, value, subpath, byFile, rootTarget, depth + 1);
-      } else if (typeof value === "string" && byFile.size === beforeSize) {
-        collectExportTypes(pkgDir, value, subpath, byFile, rootTarget, depth + 1);
+        collectExportTypes(pkgDir, value, subpath, byFile, value, depth + 1);
+      } else if (typeof value === "string") {
+        collectExportTypes(pkgDir, value, subpath, byFile, value, depth + 1);
       }
+      if (byFile.size > beforeSize) return;
     }
   }
 }
@@ -279,8 +291,8 @@ function discoverTypeEntries(
       hasRootExport = true;
       rootExportTarget = pkg.exports;
       collectExportTypes(pkgDir, pkg.exports, undefined, byFile, pkg.exports);
-    } else if (typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-      const entries = Object.entries(pkg.exports as Record<string, unknown>);
+    } else if (isPlainRecord(pkg.exports)) {
+      const entries = Object.entries(pkg.exports);
       const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
 
       if (!hasSubpathKeys) {
@@ -437,17 +449,18 @@ function classifyDtsDeclarations(text: string): {
   readonly importedValues: Map<string, { readonly specifier: string; readonly importedName: string }>;
 } {
   const clean = stripTsComments(text);
+  const topLevel = stripBraceBlocksForTopLevel(clean);
   const valueNames = new Set<string>();
   const typeOnlyNames = new Set<string>();
   const importedValues = new Map<string, { readonly specifier: string; readonly importedName: string }>();
 
-  for (const match of clean.matchAll(
-    /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:const|function|class|var|let|enum)\s+([A-Z][A-Za-z0-9]*)\b/g,
+  for (const match of topLevel.matchAll(
+    /(?:^|[;\n}])\s*(?:export\s+)?(?:declare\s+)?(?:const|function|class|var|let|enum)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     if (match[1] !== undefined) valueNames.add(match[1]);
   }
-  for (const match of clean.matchAll(
-    /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9]*)\b/g,
+  for (const match of topLevel.matchAll(
+    /(?:^|[;\n}])\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
       typeOnlyNames.add(match[1]);
@@ -455,7 +468,7 @@ function classifyDtsDeclarations(text: string): {
   }
   // Track `import type * as Ns from "..."`
   for (const match of clean.matchAll(
-    /(?:^|\n)\s*import\s+type\s+\*\s+as\s+([A-Z][A-Za-z0-9]*)\s+from\s*["'][^"']+["']/g,
+    /(?:^|[;\n}])\s*import\s+type\s+\*\s+as\s+([A-Z][A-Za-z0-9]*)\s+from\s*["'][^"']+["']/g,
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
       typeOnlyNames.add(match[1]);
@@ -463,7 +476,7 @@ function classifyDtsDeclarations(text: string): {
   }
   // Track `import type { A, B as C }` and `import type DefaultType`
   for (const match of clean.matchAll(
-    /(?:^|\n)\s*import\s+type\s+(?:([A-Z][A-Za-z0-9]*)\s*(?:,\s*)?)?(?:\{([^}]+)\})?\s*from\s*["'][^"']+["']/g,
+    /(?:^|[;\n}])\s*import\s+type\s+(?:([A-Z][A-Za-z0-9]*)\s*(?:,\s*)?)?(?:\{([^}]+)\})?\s*from\s*["'][^"']+["']/g,
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
       typeOnlyNames.add(match[1]);
@@ -482,7 +495,7 @@ function classifyDtsDeclarations(text: string): {
   }
   // Track inline type specifiers and non-type named imports in `import { type Foo, Bar as Baz } from "..."`
   for (const match of clean.matchAll(
-    /(?:^|\n)\s*import\s+(?!type\b)(?:[A-Za-z0-9_$]+\s*,\s*)?\{([^}]+)\}\s*from\s*["']([^"']+)["']/g,
+    /(?:^|[;\n}])\s*import\s+(?!type\b)(?:[A-Za-z0-9_$]+\s*,\s*)?\{([^}]+)\}\s*from\s*["']([^"']+)["']/g,
   )) {
     const body = match[1];
     const specifier = match[2];
@@ -537,7 +550,7 @@ function isExportedSymbolTypeOnly(
   }
 
   for (const match of text.matchAll(
-    /\bexport\s+(type\s+)?\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
+    /\bexport\s*(type\s+)?\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
   )) {
     const isExportType = match[1] !== undefined;
     const body = match[2];
@@ -655,9 +668,9 @@ function extractTopLevelExportClauses(source: string): { readonly body: string; 
     if (depth === 0 && source.startsWith("export", i)) {
       const prev = i > 0 ? (source[i - 1] ?? "") : "";
       const next = source[i + 6] ?? "";
-      if (!/[\w$]/.test(prev) && /\s/.test(next)) {
+      if (!/[\w$]/.test(prev) && (next === "{" || /\s/.test(next))) {
         const tail = source.slice(i);
-        const match = /^export\s+(?!type\b)\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/.exec(tail);
+        const match = /^export\s*\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/.exec(tail);
         if (match?.[1] !== undefined) {
           clauses.push({
             body: match[1],
@@ -797,10 +810,13 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   }
 
   const pkgJsonPath = resolveContainedPackageFile(pkgDir, "package.json");
-  const pkg: PackageJsonShape =
-    pkgJsonPath !== undefined
-      ? (JSON.parse(readFileSync(pkgJsonPath, "utf8")) as PackageJsonShape)
-      : {};
+  let pkg: PackageJsonShape = {};
+  if (pkgJsonPath !== undefined) {
+    const parsedPkg = packageJsonSchema.safeParse(JSON.parse(readFileSync(pkgJsonPath, "utf8")));
+    if (parsedPkg.success) {
+      pkg = parsedPkg.data;
+    }
+  }
 
   const framework = detectFramework(pkg);
   const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg, libraryPackage !== undefined);
@@ -858,14 +874,13 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   const discovery = discoverTypeEntries(pkgDir, pkg);
   const discoveredImports = new Map<string, string>();
   const scanState = { truncated: false };
-  const hasExplicitExportsMap = pkg.exports !== undefined && pkg.exports !== null;
 
   for (const entry of discovery.entries) {
     const entrySymbols = new Set<string>();
     scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols, scanState);
 
-    // Require a resolvable runtime target for local libraries and for explicit package.json exports entries
-    if (entry.runtimePkgRelPath === undefined && (libraryRepoPath !== undefined || hasExplicitExportsMap)) {
+    // Require a resolvable runtime target for every entry (both npm packages and local libraries)
+    if (entry.runtimePkgRelPath === undefined) {
       if (entrySymbols.size > 0 && libraryRepoPath !== undefined) {
         throw new Error(
           `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx/.jsx) for exported components.`,
@@ -891,11 +906,11 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   const componentImports = new Map<string, string>();
   if (options.components !== undefined && options.components.length > 0) {
     const rootFallbackImport =
-      libraryPackage !== undefined
-        ? libraryPackage
-        : discovery.rootRuntimePkgRelPath !== undefined
-          ? `./${libraryRepoPath}/${discovery.rootRuntimePkgRelPath}`
-          : undefined;
+      discovery.rootRuntimePkgRelPath === undefined
+        ? undefined
+        : libraryPackage !== undefined
+          ? libraryPackage
+          : `./${libraryRepoPath}/${discovery.rootRuntimePkgRelPath}`;
 
     for (const symbol of options.components) {
       const trimmed = symbol.trim();
@@ -905,13 +920,13 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         componentImports.set(trimmed, discovered);
       } else if (discovery.hasRootExport && rootFallbackImport !== undefined) {
         componentImports.set(trimmed, rootFallbackImport);
-      } else if (libraryRepoPath !== undefined && rootFallbackImport === undefined) {
+      } else if (!discovery.hasRootExport) {
         throw new Error(
-          `Local library "${libraryRepoPath}" has no resolvable runtime entry file for component "${trimmed}".`,
+          `Component "${trimmed}" was not found in any public export subpath of "${libraryPackage ?? libraryRepoPath}", and the package does not export a root entry ".".`,
         );
       } else {
         throw new Error(
-          `Component "${trimmed}" was not found in any public export subpath of "${libraryPackage ?? libraryRepoPath}", and the package does not export a root entry ".".`,
+          `Library "${libraryPackage ?? libraryRepoPath}" has no resolvable runtime entry file for component "${trimmed}".`,
         );
       }
     }

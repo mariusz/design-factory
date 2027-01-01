@@ -171,7 +171,16 @@ describe("design system token utilities", () => {
         "--font-body": '"Inter Tight", sans-serif',
         "--font-weight-bold": "bold",
         "--font-size-fluid": "clamp(1rem, 2vw, 1.5rem)",
+        "--font-display": 'var(--missing, var(--font-base, "Inter")), sans-serif',
+        "--font-heading": 'var(--missing, "Font (Pro)"), sans-serif',
+        "--brand-typeface": '"Plus Jakarta Sans"',
+        "--secondary": "var(--brand-typeface), Georgia",
+        "--font-text": "var(--secondary), var(--brand-typeface)",
       }),
-    ).toEqual(["Inter Tight"]);
+    ).toEqual(["Font (Pro)", "Georgia", "Inter", "Inter Tight", "Plus Jakarta Sans"]);
+
+    expect(
+      validateAssetUrls(`![Logo](https://cdn.example.com/Logo(2).png?sig=dummy)`),
+    ).toMatch(/sig/);
   });
 });

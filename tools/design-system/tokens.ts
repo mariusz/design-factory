@@ -13,9 +13,52 @@ const RELATIVE_ASSET_REF_PATTERNS: readonly RegExp[] = [
   /url\(\s*([^)'"\s]+)\s*\)/gi,
   /\b(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))/gi,
   /\bsrcset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))/gi,
-  /\]\(\s*<([^>\r\n]+)>/gi,
-  /\]\(\s*([^)\s<>]+)/gi,
 ];
+
+function extractMarkdownLinkUrls(text: string): string[] {
+  const urls: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const idx = text.indexOf("](", i);
+    if (idx === -1) break;
+    let cursor = idx + 2;
+    while (cursor < text.length && /\s/.test(text[cursor] ?? "")) cursor += 1;
+
+    if (text[cursor] === "<") {
+      const closeAngle = text.indexOf(">", cursor + 1);
+      if (closeAngle !== -1) {
+        const candidate = text.slice(cursor + 1, closeAngle).trim();
+        if (candidate.length > 0) urls.push(candidate);
+        i = closeAngle + 1;
+        continue;
+      }
+    }
+
+    const start = cursor;
+    let depth = 1;
+    while (cursor < text.length && depth > 0) {
+      const ch = text[cursor] ?? "";
+      if (ch === "\\" && cursor + 1 < text.length) {
+        cursor += 2;
+        continue;
+      }
+      if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) break;
+      } else if (/\s/.test(ch)) {
+        break;
+      }
+      cursor += 1;
+    }
+
+    const candidate = text.slice(start, cursor).trim();
+    if (candidate.length > 0) urls.push(candidate);
+    i = cursor + 1;
+  }
+  return urls;
+}
 
 function extractImageSetUrls(text: string): string[] {
   const urls: string[] = [];
@@ -147,6 +190,11 @@ export function validateAssetUrls(text: string): string | null {
   }
 
   for (const candidate of extractImageSetUrls(text)) {
+    const error = inspectAssetCandidate(candidate);
+    if (error !== null) return error;
+  }
+
+  for (const candidate of extractMarkdownLinkUrls(text)) {
     const error = inspectAssetCandidate(candidate);
     if (error !== null) return error;
   }
@@ -720,23 +768,32 @@ const NON_FAMILY_FONT_TOKEN_PATTERN =
 export function extractFontFamiliesFromTokenMap(
   tokens: Readonly<Record<string, string>>,
 ): string[] {
-  const resolveFontValue = (val: string, visited = new Set<string>()): string => {
-    const calls = parseTopLevelVarCalls(val);
+  const resolveFontValue = (val: string, visited: ReadonlySet<string> = new Set()): string => {
+    const calls = scanTopLevelVarCalls(val);
     if (calls.length === 0) return val;
-    let resolved = val;
+
+    let out = "";
+    let cursor = 0;
     for (const call of calls) {
-      if (visited.has(call.name)) continue;
-      const target = Object.hasOwn(tokens, call.name) ? tokens[call.name] : undefined;
-      if (target !== undefined) {
-        visited.add(call.name);
-        const expanded = resolveFontValue(target, visited);
-        resolved = resolved.replace(new RegExp(`var\\(\\s*${call.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*,[^)]*)?\\)`, "gi"), expanded);
-      } else if (call.fallback !== undefined) {
-        const expanded = resolveFontValue(call.fallback, visited);
-        resolved = resolved.replace(new RegExp(`var\\(\\s*${call.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*,[^)]*\\)`, "gi"), expanded);
+      out += val.slice(cursor, call.start);
+      if (visited.has(call.rawName)) {
+        out += val.slice(call.start, call.end);
+      } else {
+        const target = Object.hasOwn(tokens, call.rawName) ? tokens[call.rawName] : undefined;
+        if (target !== undefined) {
+          const nextVisited = new Set(visited);
+          nextVisited.add(call.rawName);
+          out += resolveFontValue(target, nextVisited);
+        } else if (call.fallback !== undefined) {
+          out += resolveFontValue(call.fallback.trim(), visited);
+        } else {
+          out += val.slice(call.start, call.end);
+        }
       }
+      cursor = call.end;
     }
-    return resolved;
+    out += val.slice(cursor);
+    return out;
   };
 
   const families = new Set<string>();
@@ -749,13 +806,17 @@ export function extractFontFamiliesFromTokenMap(
       continue;
     }
     for (const part of value.split(",")) {
-      const cleaned = part.replace(/["']/g, "").trim();
+      const trimmedPart = part.trim();
+      const wasQuoted =
+        (trimmedPart.startsWith('"') && trimmedPart.endsWith('"')) ||
+        (trimmedPart.startsWith("'") && trimmedPart.endsWith("'"));
+      const cleaned = trimmedPart.replace(/^["']|["']$/g, "").trim();
       if (
         cleaned.length === 0 ||
         GENERIC_AND_KEYWORD_FONTS.has(cleaned.toLowerCase()) ||
         /^#/.test(cleaned) ||
         /^[-+]?[\d.]/.test(cleaned) ||
-        /[()]/.test(cleaned)
+        (!wasQuoted && /[()]/.test(cleaned))
       ) {
         continue;
       }

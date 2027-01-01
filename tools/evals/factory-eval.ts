@@ -124,11 +124,13 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
   const html = read(root, "example/dashboard.html");
   const dsCss = read(root, "design-system.css");
-  const pickYaml = parse(read(root, "specs/design-picks/dashboard.yaml")) as {
-    tokens?: unknown;
-  };
-  const declaredTokens = Array.isArray(pickYaml.tokens)
-    ? pickYaml.tokens.filter((item): item is string => typeof item === "string")
+  const pickYaml: unknown = parse(read(root, "specs/design-picks/dashboard.yaml"));
+  const rawTokens =
+    pickYaml !== null && typeof pickYaml === "object" && "tokens" in pickYaml
+      ? pickYaml.tokens
+      : undefined;
+  const declaredTokens = Array.isArray(rawTokens)
+    ? rawTokens.filter((item): item is string => typeof item === "string")
     : [];
 
   const details: string[] = [];

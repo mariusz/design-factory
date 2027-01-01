@@ -421,12 +421,12 @@ export async function loadStorybookDesignSystem(
     componentRef = cleanBase;
     const env = options.env ?? process.env;
     const rawAuth =
-      env.STORYBOOK_AUTH_HEADER?.trim() ||
-      (env.STORYBOOK_TOKEN?.trim() ? `Bearer ${env.STORYBOOK_TOKEN.trim()}` : undefined);
+      env["STORYBOOK_AUTH_HEADER"]?.trim() ||
+      (env["STORYBOOK_TOKEN"]?.trim() ? `Bearer ${env["STORYBOOK_TOKEN"].trim()}` : undefined);
 
     let authHeader: string | undefined;
     if (rawAuth !== undefined) {
-      const allowedOrigin = env.STORYBOOK_AUTH_ORIGIN?.trim();
+      const allowedOrigin = env["STORYBOOK_AUTH_ORIGIN"]?.trim();
       const targetOrigin = new URL(cleanBase).origin;
       if (!allowedOrigin || new URL(allowedOrigin).origin !== targetOrigin) {
         throw new Error(

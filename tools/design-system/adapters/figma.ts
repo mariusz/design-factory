@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { type DesignSystemIR, parseDesignSystemIR } from "../ir.ts";
 import {
+  extractFontFamiliesFromTokenMap,
   normalizeTokenEntries,
   normalizeTokenName,
   validateCssTokenReferences,
@@ -27,6 +28,10 @@ const MAX_DTCG_DEPTH = 32;
 const MAX_DTCG_TOKENS = 5000;
 const MAX_REMOTE_JSON_BYTES = 10 * 1024 * 1024;
 const REMOTE_FETCH_TIMEOUT_MS = 15_000;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 async function readBoundedJsonResponse(response: Response, label: string): Promise<unknown> {
   const contentLength = response.headers.get("content-length");
@@ -119,23 +124,27 @@ function formatDtcgShadow(
     }
     throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: string)`);
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: ${typeof value})`);
   }
-  const rec = value as Record<string, unknown>;
-  if (rec.offsetX === undefined || rec.offsetY === undefined || rec.blur === undefined || rec.color === undefined) {
+  const rawOffsetX = value["offsetX"];
+  const rawOffsetY = value["offsetY"];
+  const rawBlur = value["blur"];
+  const rawColor = value["color"];
+  if (rawOffsetX === undefined || rawOffsetY === undefined || rawBlur === undefined || rawColor === undefined) {
     throw new Error(`Incomplete DTCG shadow object at "${tokenPath}"`);
   }
-  const offsetX = formatDtcgValue(rec.offsetX, "dimension", `${tokenPath}.offsetX`, exactPathMap);
-  const offsetY = formatDtcgValue(rec.offsetY, "dimension", `${tokenPath}.offsetY`, exactPathMap);
-  const blur = formatDtcgValue(rec.blur, "dimension", `${tokenPath}.blur`, exactPathMap);
+  const offsetX = formatDtcgValue(rawOffsetX, "dimension", `${tokenPath}.offsetX`, exactPathMap);
+  const offsetY = formatDtcgValue(rawOffsetY, "dimension", `${tokenPath}.offsetY`, exactPathMap);
+  const blur = formatDtcgValue(rawBlur, "dimension", `${tokenPath}.blur`, exactPathMap);
+  const rawSpread = value["spread"];
   const spread =
-    rec.spread !== undefined
-      ? formatDtcgValue(rec.spread, "dimension", `${tokenPath}.spread`, exactPathMap)
+    rawSpread !== undefined
+      ? formatDtcgValue(rawSpread, "dimension", `${tokenPath}.spread`, exactPathMap)
       : undefined;
-  const color = formatDtcgValue(rec.color, "color", `${tokenPath}.color`, exactPathMap);
+  const color = formatDtcgValue(rawColor, "color", `${tokenPath}.color`, exactPathMap);
   const parts = [
-    ...(rec.inset === true ? ["inset"] : []),
+    ...(value["inset"] === true ? ["inset"] : []),
     offsetX,
     offsetY,
     blur,
@@ -204,32 +213,37 @@ function formatDtcgValue(
     );
   }
 
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
+  if (isPlainRecord(value)) {
     if (
       tokenType === "shadow" ||
-      ("offsetX" in record && "offsetY" in record && "blur" in record && "color" in record)
+      ("offsetX" in value && "offsetY" in value && "blur" in value && "color" in value)
     ) {
-      return formatDtcgShadow(record, tokenPath, exactPathMap);
+      return formatDtcgShadow(value, tokenPath, exactPathMap);
     }
-    if (typeof record.value === "number" && typeof record.unit === "string") {
-      return `${record.value}${record.unit}`;
+    const dimValue = value["value"];
+    const dimUnit = value["unit"];
+    if (typeof dimValue === "number" && typeof dimUnit === "string") {
+      return `${dimValue}${dimUnit}`;
     }
     // W3C DTCG 2025.10 Color object: { colorSpace, components: [c1, c2, c3], alpha?, hex? }
-    if (Array.isArray(record.components) && record.components.length >= 3) {
-      const [c1, c2, c3] = record.components;
-      const alpha = typeof record.alpha === "number" ? record.alpha : 1;
-      const colorSpace = typeof record.colorSpace === "string" ? record.colorSpace.toLowerCase() : "srgb";
+    const components = value["components"];
+    if (Array.isArray(components) && components.length >= 3) {
+      const [c1, c2, c3] = components;
+      const rawAlpha = value["alpha"];
+      const alpha = typeof rawAlpha === "number" ? rawAlpha : 1;
+      const rawColorSpace = value["colorSpace"];
+      const colorSpace = typeof rawColorSpace === "string" ? rawColorSpace.toLowerCase() : "srgb";
       const isChannel = (v: unknown): v is number | "none" => typeof v === "number" || v === "none";
 
       if (isChannel(c1) && isChannel(c2) && isChannel(c3)) {
         const alphaSuffix = alpha < 0.999 ? ` / ${Number(alpha.toFixed(3))}` : "";
+        const rawHex = value["hex"];
         if (colorSpace === "srgb") {
           if (typeof c1 === "number" && typeof c2 === "number" && typeof c3 === "number") {
             if (alpha < 0.999) {
               return rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
             }
-            return typeof record.hex === "string" ? record.hex : rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
+            return typeof rawHex === "string" ? rawHex : rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
           }
           return `color(srgb ${c1} ${c2} ${c3}${alphaSuffix})`;
         }
@@ -244,14 +258,14 @@ function formatDtcgValue(
           const l = typeof c3 === "number" ? `${c3}%` : c3;
           return `hsl(${c1} ${s} ${l}${alphaSuffix})`;
         }
-        if (alpha >= 0.999 && typeof record.hex === "string") {
-          return record.hex;
+        if (alpha >= 0.999 && typeof rawHex === "string") {
+          return rawHex;
         }
         throw new Error(`Unsupported DTCG colorSpace "${colorSpace}" at "${tokenPath}"`);
       }
     }
-    if (typeof record.hex === "string") {
-      return record.hex;
+    if (typeof value["hex"] === "string") {
+      return value["hex"];
     }
   }
 
@@ -279,7 +293,7 @@ function collectDtcgRawNodes(
   if (depth > MAX_DTCG_DEPTH) {
     throw new Error(`DTCG token tree exceeds maximum nesting depth (${MAX_DTCG_DEPTH})`);
   }
-  const groupType = typeof node.$type === "string" ? node.$type : inheritedType;
+  const groupType = typeof node["$type"] === "string" ? node["$type"] : inheritedType;
 
   if ("$value" in node) {
     if (nodes.length >= MAX_DTCG_TOKENS) {
@@ -292,15 +306,15 @@ function collectDtcgRawNodes(
       exactPath,
       isGroupRoot,
       tokenType: groupType,
-      rawValue: node.$value,
+      rawValue: node["$value"],
     });
     return;
   }
 
   for (const [key, child] of Object.entries(node)) {
-    if (key === "$root" && child !== null && typeof child === "object" && !Array.isArray(child)) {
+    if (key === "$root" && isPlainRecord(child)) {
       collectDtcgRawNodes(
-        child as Record<string, unknown>,
+        child,
         prefix,
         groupType,
         nodes,
@@ -310,9 +324,9 @@ function collectDtcgRawNodes(
       continue;
     }
     if (key.startsWith("$")) continue;
-    if (child !== null && typeof child === "object" && !Array.isArray(child)) {
+    if (isPlainRecord(child)) {
       collectDtcgRawNodes(
-        child as Record<string, unknown>,
+        child,
         [...prefix, key],
         groupType,
         nodes,
@@ -381,16 +395,10 @@ function isFigmaVariablesPayload(payload: unknown): payload is {
     >;
   };
 } {
-  if (payload === null || typeof payload !== "object") return false;
-  const meta = (payload as { meta?: unknown }).meta;
-  if (meta === null || typeof meta !== "object") return false;
-  const record = meta as Record<string, unknown>;
-  return (
-    record.variables !== null &&
-    typeof record.variables === "object" &&
-    record.variableCollections !== null &&
-    typeof record.variableCollections === "object"
-  );
+  if (!isPlainRecord(payload)) return false;
+  const meta = payload["meta"];
+  if (!isPlainRecord(meta)) return false;
+  return isPlainRecord(meta["variables"]) && isPlainRecord(meta["variableCollections"]);
 }
 
 const DIMENSION_FLOAT_SCOPES = new Set([
@@ -414,17 +422,20 @@ function formatFigmaVariableValue(
   variableName: string,
   scopes?: readonly string[],
 ): string {
-  if (rawValue !== null && typeof rawValue === "object") {
-    const obj = rawValue as Record<string, unknown>;
-    if (obj.type === "VARIABLE_ALIAS" && typeof obj.id === "string") {
-      const target = idToTokenName.get(obj.id);
+  if (isPlainRecord(rawValue)) {
+    if (rawValue["type"] === "VARIABLE_ALIAS" && typeof rawValue["id"] === "string") {
+      const target = idToTokenName.get(rawValue["id"]);
       if (target === undefined) {
-        throw new Error(`Unresolved Figma variable alias target id "${obj.id}"`);
+        throw new Error(`Unresolved Figma variable alias target id "${rawValue["id"]}"`);
       }
       return `var(${target})`;
     }
-    if (typeof obj.r === "number" && typeof obj.g === "number" && typeof obj.b === "number") {
-      return rgbaToCss(obj as { r: number; g: number; b: number; a?: number });
+    const r = rawValue["r"];
+    const g = rawValue["g"];
+    const b = rawValue["b"];
+    const a = rawValue["a"];
+    if (typeof r === "number" && typeof g === "number" && typeof b === "number") {
+      return rgbaToCss(typeof a === "number" ? { r, g, b, a } : { r, g, b });
     }
   }
 
@@ -487,9 +498,8 @@ export function parseFigmaPayloadToIR(
 ): DesignSystemIR {
   // 1. Canonical DesignSystemIR emitted by an agent from Figma MCP
   if (
-    payload !== null &&
-    typeof payload === "object" &&
-    (payload as { schemaVersion?: unknown }).schemaVersion === "1" &&
+    isPlainRecord(payload) &&
+    payload["schemaVersion"] === "1" &&
     "tokens" in payload &&
     "components" in payload
   ) {
@@ -594,11 +604,11 @@ export function parseFigmaPayloadToIR(
       visited = new Set<string>(),
     ): string | undefined => {
       if (typeof rawVal === "string") return rawVal.trim();
-      if (rawVal !== null && typeof rawVal === "object") {
-        const obj = rawVal as Record<string, unknown>;
-        if (obj.type === "VARIABLE_ALIAS" && typeof obj.id === "string" && !visited.has(obj.id)) {
-          visited.add(obj.id);
-          const targetVar = variableById.get(obj.id);
+      if (isPlainRecord(rawVal)) {
+        if (rawVal["type"] === "VARIABLE_ALIAS" && typeof rawVal["id"] === "string" && !visited.has(rawVal["id"])) {
+          const aliasId = rawVal["id"];
+          visited.add(aliasId);
+          const targetVar = variableById.get(aliasId);
           if (targetVar === undefined) return undefined;
           const targetCol = variableCollections[targetVar.variableCollectionId];
           const namedModeId = targetCol?.modes.find(
@@ -708,6 +718,17 @@ export function parseFigmaPayloadToIR(
       throw new Error("No Figma variables could be extracted from the provided payload");
     }
 
+    // Resolve any remaining font-family aliases against the final emitted root and per-mode maps
+    for (const family of extractFontFamiliesFromTokenMap(normalizedDefault.tokens)) {
+      fontFamilies.add(family);
+    }
+    for (const modeMap of Object.values(modes)) {
+      const mergedTheme = { ...normalizedDefault.tokens, ...modeMap };
+      for (const family of extractFontFamiliesFromTokenMap(mergedTheme)) {
+        fontFamilies.add(family);
+      }
+    }
+
     return parseDesignSystemIR({
       schemaVersion: "1",
       mode: "imported",
@@ -726,7 +747,7 @@ export function parseFigmaPayloadToIR(
   }
 
   // 3. W3C DTCG JSON
-  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+  if (isPlainRecord(payload)) {
     if (options.figmaMode !== undefined) {
       throw new Error(
         `--figma-mode "${options.figmaMode}" is only supported for Figma Variables REST API JSON; W3C DTCG JSON files do not contain Figma collection modes.`,
@@ -734,7 +755,7 @@ export function parseFigmaPayloadToIR(
     }
     const entries: RawTokenEntry[] = [];
     const fontFamilies = new Set<string>();
-    collectDtcgTokens(payload as Record<string, unknown>, entries, fontFamilies);
+    collectDtcgTokens(payload, entries, fontFamilies);
 
     if (entries.length === 0) {
       throw new Error("No W3C DTCG tokens ($value) or Figma variables found in input JSON");
@@ -786,7 +807,7 @@ export async function loadFigmaDesignSystem(options: FigmaAdapterOptions): Promi
 
   if (options.fileKey !== undefined) {
     const env = options.env ?? process.env;
-    const token = env.FIGMA_TOKEN?.trim();
+    const token = env["FIGMA_TOKEN"]?.trim();
     if (!token) {
       throw new Error(
         "FIGMA_TOKEN environment variable is required for live Figma REST API fetches. Alternatively, extract variables via Figma MCP or export W3C DTCG / Figma Variables JSON and pass --input <file.json>.",

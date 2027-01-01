@@ -12,8 +12,6 @@ import type { DesignSystemIR } from "./ir.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-type SourceKind = "figma" | "storybook" | "library";
-
 function usage(): string {
   return [
     "Usage: node --experimental-strip-types tools/design-system/setup.ts --source <figma|storybook|library> [options]",
@@ -128,7 +126,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const source = values.source as SourceKind | undefined;
+  const source = values.source;
   if (source !== "figma" && source !== "storybook" && source !== "library") {
     console.error(`Invalid or missing --source "${values.source ?? ""}". Expected figma, storybook, or library.`);
     console.error(usage());

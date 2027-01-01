@@ -119,7 +119,7 @@ function assertNoForbiddenSecretKeys(
         currentPath[0] === "managedImplHashes" ||
         currentPath[0] === "managedScaffoldHashes"));
 
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, child] of Object.entries(value)) {
     if (!isSlugMap && FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
       ctx.addIssue({
         code: "custom",
@@ -169,6 +169,8 @@ const libraryComponentBindingSchema = z
           isAuthorityUri(value) ||
           ABSOLUTE_HOST_PATH_PATTERN.test(value) ||
           value.includes("..") ||
+          value.includes("?") ||
+          value.includes("#") ||
           /[\0\r\n]/.test(value) ||
           /<!--|-->/.test(value)
         ) {

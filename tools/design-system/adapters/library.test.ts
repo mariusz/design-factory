@@ -128,7 +128,7 @@ describe("Connected library design system adapter", () => {
         packageName: "@acme/subpaths",
         components: ["Button"],
       });
-      expect(subIr.source.library?.components?.button?.importPath).toBe("@acme/subpaths/button");
+      expect(subIr.source.library?.components?.["button"]?.importPath).toBe("@acme/subpaths/button");
       expect(subIr.source.library?.stylesheet).toBe("@acme/subpaths/styles.css");
 
       expect(() =>
@@ -164,8 +164,8 @@ describe("Connected library design system adapter", () => {
         libraryPath: "ui",
         tokensPath: "custom-tokens.css",
       });
-      expect(localIr.source.library?.components?.card?.importPath).toBe("./ui/dist/index.js");
-      expect(localIr.source.library?.components?.button?.importPath).toBe("./ui/dist/button.js");
+      expect(localIr.source.library?.components?.["card"]?.importPath).toBe("./ui/dist/index.js");
+      expect(localIr.source.library?.components?.["button"]?.importPath).toBe("./ui/dist/button.js");
       expect(localIr.source.tokens).toEqual({ kind: "local", ref: "custom-tokens.css" });
 
       // 3. Rejects degenerate packageName "."
@@ -235,20 +235,21 @@ describe("Connected library design system adapter", () => {
         components: ["Button"],
       });
       expect(jsSubIr.components.map((c) => c.exportName)).toEqual(["Button"]);
-      expect(jsSubIr.source.library?.components?.button?.importPath).toBe("@acme/js-sub/button");
+      expect(jsSubIr.source.library?.components?.["button"]?.importPath).toBe("@acme/js-sub/button");
 
       // 6. Strips JSDoc comments, excludes `import type * as Ns` and transitive type-only re-exports, and rejects declaration-only local libraries
       const chainPkg = path.join(dir, "node_modules/@acme/chain");
       mkdirSync(path.join(chainPkg, "dist"), { recursive: true });
       writeFileSync(
         path.join(chainPkg, "package.json"),
-        JSON.stringify({ name: "@acme/chain", version: "1.0.0", types: "./dist/index.d.ts" }),
+        JSON.stringify({ name: "@acme/chain", version: "1.0.0", main: "./dist/index.js", types: "./dist/index.d.ts" }),
       );
+      writeFileSync(path.join(chainPkg, "dist/index.js"), "export const RealButton = () => {};\n");
       writeFileSync(path.join(chainPkg, "dist/types.d.mts"), "export interface HiddenSize { px: number; }\n");
       writeFileSync(path.join(chainPkg, "dist/mid.d.mts"), `export { HiddenSize } from "./types.mjs";\n`);
       writeFileSync(
         path.join(chainPkg, "dist/index.d.ts"),
-        `/**\n * Example:\n * export declare const FakeExample: () => void;\n */\nimport type * as TypeNs from "./types.mjs";\nimport { HiddenSize } from "./mid.mjs";\nexport declare const RealButton: () => void;\nexport { TypeNs, HiddenSize };\n`,
+        `/**\n * Example:\n * export declare const FakeExample: () => void;\n */\nimport type * as TypeNs from "./types.mjs";\nimport { HiddenSize } from "./mid.mjs";\nexport declare const RealButton: () => void; interface InlineTheme { c: string; } export{TypeNs,HiddenSize,InlineTheme};\n`,
       );
       const chainIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/chain" });
       expect(chainIr.components.map((c) => c.exportName)).toEqual(["RealButton"]);

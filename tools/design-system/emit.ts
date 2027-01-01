@@ -597,6 +597,14 @@ export function mergeSourceManifest(
   };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function asMutableRecord(value: unknown, fallback: Record<string, unknown> = {}): Record<string, unknown> {
+  return isPlainRecord(value) ? value : fallback;
+}
+
 function buildComponentSpec(
   component: IRComponent,
   existingRawYaml?: string,
@@ -606,28 +614,32 @@ function buildComponentSpec(
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
     const parsed: unknown = parse(existingRawYaml);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!isPlainRecord(parsed)) {
       throw new Error(`Existing spec.yaml for "${component.slug}" is malformed and cannot be safely merged`);
     }
-    const merged = structuredClone(parsed) as Record<string, unknown>;
-    merged.title = component.title;
-
-    const anatomy = (merged.anatomy ?? {}) as Record<string, unknown>;
-    const rootAnatomy = (anatomy.root ?? { type: "container" }) as Record<string, unknown>;
-    if (component.role !== undefined) {
-      rootAnatomy.role = component.role;
+    const cloned: unknown = structuredClone(parsed);
+    if (!isPlainRecord(cloned)) {
+      throw new Error(`Existing spec.yaml for "${component.slug}" is malformed and cannot be safely merged`);
     }
-    anatomy.root = rootAnatomy;
-    merged.anatomy = anatomy;
+    const merged = cloned;
+    merged["title"] = component.title;
+
+    const anatomy = asMutableRecord(merged["anatomy"]);
+    const rootAnatomy = asMutableRecord(anatomy["root"], { type: "container" });
+    if (component.role !== undefined) {
+      rootAnatomy["role"] = component.role;
+    }
+    anatomy["root"] = rootAnatomy;
+    merged["anatomy"] = anatomy;
 
     if (
       component.tokenRefs !== undefined ||
       (clearManagedOnSourceChange && (previouslyManagedTokenKeys?.length ?? 0) > 0)
     ) {
-      const def = (merged.default ?? {}) as Record<string, unknown>;
-      const elements = (def.elements ?? {}) as Record<string, unknown>;
-      const rootEl = (elements.root ?? {}) as Record<string, unknown>;
-      const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
+      const def = asMutableRecord(merged["default"]);
+      const elements = asMutableRecord(def["elements"]);
+      const rootEl = asMutableRecord(elements["root"]);
+      const styles = asMutableRecord(rootEl["styles"], { layoutMode: "HORIZONTAL" });
       const incomingRefs = component.tokenRefs ?? {};
       for (const oldKey of previouslyManagedTokenKeys ?? []) {
         if (!(oldKey in incomingRefs)) {
@@ -637,49 +649,40 @@ function buildComponentSpec(
       for (const [propName, ref] of Object.entries(incomingRefs)) {
         styles[propName] = { $token: ref.token, $type: ref.type };
       }
-      rootEl.styles = styles;
-      elements.root = rootEl;
-      def.elements = elements;
-      merged.default = def;
+      rootEl["styles"] = styles;
+      elements["root"] = rootEl;
+      def["elements"] = elements;
+      merged["default"] = def;
     }
 
     if (component.variants !== undefined && component.variants.length > 0) {
-      const props = (merged.props ?? {}) as Record<string, unknown>;
-      const existingVariant =
-        props.variant !== null && typeof props.variant === "object" && !Array.isArray(props.variant)
-          ? (props.variant as Record<string, unknown>)
-          : {};
-      props.variant = {
+      const props = asMutableRecord(merged["props"]);
+      const existingVariant = asMutableRecord(props["variant"]);
+      props["variant"] = {
         ...existingVariant,
         type: "string",
         default: component.variants[0],
         enum: [...new Set(component.variants)],
       };
-      merged.props = props;
+      merged["props"] = props;
     } else if (
       (component.variants !== undefined || clearManagedOnSourceChange) &&
       previouslyManagedVariants !== undefined &&
       previouslyManagedVariants.length > 0 &&
-      merged.props !== null &&
-      typeof merged.props === "object" &&
-      !Array.isArray(merged.props)
+      isPlainRecord(merged["props"])
     ) {
-      const props = merged.props as Record<string, unknown>;
-      const existingVariant = props.variant;
-      if (
-        existingVariant !== null &&
-        typeof existingVariant === "object" &&
-        !Array.isArray(existingVariant)
-      ) {
-        const currentEnum = (existingVariant as { enum?: unknown }).enum;
+      const props = merged["props"];
+      const existingVariant = props["variant"];
+      if (isPlainRecord(existingVariant)) {
+        const currentEnum = existingVariant["enum"];
         if (
           Array.isArray(currentEnum) &&
           currentEnum.length === previouslyManagedVariants.length &&
           currentEnum.every((v, i) => v === previouslyManagedVariants[i])
         ) {
-          delete props.variant;
+          delete props["variant"];
           if (Object.keys(props).length === 0) {
-            delete merged.props;
+            delete merged["props"];
           }
         }
       }
@@ -722,7 +725,7 @@ function buildComponentSpec(
   };
 
   if (component.variants !== undefined && component.variants.length > 0) {
-    spec.props = {
+    spec["props"] = {
       variant: {
         type: "string",
         default: component.variants[0],
@@ -804,14 +807,39 @@ function mergeDesignSystemReadme(
     return replaceManagedRegion(existingReadme, managedTable, MD_START, MD_END);
   }
 
-  // Replace the original skeleton table under "## Base component bundles" if present
-  const tableMatch = /\| Component \| Folder \| Category \|\n\| --- \| --- \| --- \|\n(?:\|[^\n]+\n?)*/.exec(
-    existingReadme,
-  );
-  if (tableMatch !== null) {
-    const before = existingReadme.slice(0, tableMatch.index);
-    const after = existingReadme.slice(tableMatch.index + tableMatch[0].length);
-    return `${before}${MD_START}\n${managedTable}\n${MD_END}\n${after.replace(/^\n/, "")}`;
+  // Replace the original skeleton table under "## Base component bundles" only if pristine
+  const sectionHeading = /^## Base component bundles\s*$/m.exec(existingReadme);
+  if (sectionHeading !== null) {
+    const sectionStart = sectionHeading.index + sectionHeading[0].length;
+    const sectionRest = existingReadme.slice(sectionStart);
+    const nextHeading = /\n##\s+/.exec(sectionRest);
+    const sectionEnd = nextHeading === null ? existingReadme.length : sectionStart + nextHeading.index;
+    const sectionBody = existingReadme.slice(sectionStart, sectionEnd);
+    const tableMatch = /\| Component \| Folder \| Category \|\n\| --- \| --- \| --- \|\n(?:\|[^\n]+\n?)*/.exec(
+      sectionBody,
+    );
+    if (tableMatch !== null) {
+      const dataRows = tableMatch[0]
+        .trim()
+        .split("\n")
+        .slice(2);
+      const allSkeletonRows =
+        dataRows.length > 0 &&
+        dataRows.every((row) => {
+          const slugMatch = /\(components\/([a-z0-9-]+)\/description\.md\)/.exec(row);
+          return (
+            slugMatch?.[1] !== undefined &&
+            Object.hasOwn(SKELETON_BUNDLE_FILE_HASHES, `design-system/components/${slugMatch[1]}/spec.yaml`)
+          );
+        });
+      if (allSkeletonRows) {
+        const absStart = sectionStart + tableMatch.index;
+        const absEnd = absStart + tableMatch[0].length;
+        const before = existingReadme.slice(0, absStart);
+        const after = existingReadme.slice(absEnd);
+        return `${before}${MD_START}\n${managedTable}\n${MD_END}\n${after.replace(/^\n/, "")}`;
+      }
+    }
   }
 
   return replaceManagedRegion(existingReadme, managedTable, MD_START, MD_END);
@@ -920,10 +948,12 @@ export function planDesignSystemEmit(
       isUnmodifiedSkeletonSpec ||
       existingSource?.managedScaffoldHashes?.[specRel] === sha256Hex(existingSpecRaw);
 
-    // When connecting an unmodified skeleton component to a library, regenerate a clean
-    // contract instead of carrying over skeleton-only props (such as emphasis/pressed).
+    // Regenerate a clean contract when switching sources on a generator-owned spec
+    // or when connecting an unmodified skeleton component to a library.
     const mergeBaseSpecRaw =
-      isUnmodifiedSkeletonSpec && ir.mode === "connected" ? undefined : existingSpecRaw;
+      existingSpecOwned && (clearManagedOnSourceChange || (isUnmodifiedSkeletonSpec && ir.mode === "connected"))
+        ? undefined
+        : existingSpecRaw;
 
     const nextSpecYaml = stringify(
       buildComponentSpec(
@@ -960,7 +990,10 @@ export function planDesignSystemEmit(
     if (existsSync(guidelinesAbs)) {
       const existingGuidelines = readFileSync(guidelinesAbs, "utf8");
       const lastManagedHash = existingSource?.managedScaffoldHashes?.[guidelinesRel];
-      if (lastManagedHash !== undefined && sha256Hex(existingGuidelines) === lastManagedHash) {
+      const isOwnedScaffold =
+        (ir.mode === "connected" && isUnmodifiedSkeletonFile(guidelinesRel, existingGuidelines)) ||
+        (lastManagedHash !== undefined && sha256Hex(existingGuidelines) === lastManagedHash);
+      if (isOwnedScaffold) {
         recordWrite(guidelinesRel, nextGuidelines);
         nextScaffoldHashes[guidelinesRel] = sha256Hex(nextGuidelines);
       } else {
@@ -981,7 +1014,10 @@ export function planDesignSystemEmit(
     if (existsSync(descAbs)) {
       const existingDesc = readFileSync(descAbs, "utf8");
       const lastManagedHash = existingSource?.managedScaffoldHashes?.[descRel];
-      if (lastManagedHash !== undefined && sha256Hex(existingDesc) === lastManagedHash) {
+      const isOwnedScaffold =
+        (ir.mode === "connected" && isUnmodifiedSkeletonFile(descRel, existingDesc)) ||
+        (lastManagedHash !== undefined && sha256Hex(existingDesc) === lastManagedHash);
+      if (isOwnedScaffold) {
         recordWrite(descRel, nextDescription);
         nextScaffoldHashes[descRel] = sha256Hex(nextDescription);
       } else {
@@ -1101,9 +1137,13 @@ export function planDesignSystemEmit(
         let title = slug;
         if (existsSync(specPath)) {
           try {
-            const parsed = parse(readFileSync(specPath, "utf8")) as { title?: unknown };
-            if (typeof parsed?.title === "string" && parsed.title.trim().length > 0) {
-              title = parsed.title.trim();
+            const parsed: unknown = parse(readFileSync(specPath, "utf8"));
+            if (
+              isPlainRecord(parsed) &&
+              typeof parsed["title"] === "string" &&
+              parsed["title"].trim().length > 0
+            ) {
+              title = parsed["title"].trim();
             }
           } catch {
             // Keep slug fallback
@@ -1183,12 +1223,61 @@ function collectMissingParentDirs(root: string, relPath: string, createdDirs: st
   }
 }
 
+function snapshotTargetHashes(root: string, plan: EmitPlan): Map<string, string | null> {
+  const snapshot = new Map<string, string | null>();
+  const recordFile = (relPath: string) => {
+    if (snapshot.has(relPath)) return;
+    const abs = assertSafeRelativePath(root, relPath);
+    const stat = lstatOrNull(abs);
+    if (stat === null) {
+      snapshot.set(relPath, null);
+    } else if (stat.isFile()) {
+      snapshot.set(relPath, sha256Hex(readFileSync(abs, "utf8")));
+    } else {
+      snapshot.set(relPath, `non-file:${stat.mode}`);
+    }
+  };
+
+  for (const relPath of [...plan.deleteFiles, ...plan.writes.keys()]) {
+    recordFile(relPath);
+  }
+  for (const relDir of plan.deleteDirs) {
+    const absDir = assertSafeRelativePath(root, relDir);
+    const stat = lstatOrNull(absDir);
+    if (stat !== null && stat.isDirectory()) {
+      for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+        recordFile(`${relDir}/${entry.name}`);
+      }
+    }
+  }
+  return snapshot;
+}
+
+function assertSnapshotUnchanged(root: string, snapshot: ReadonlyMap<string, string | null>): void {
+  for (const [relPath, expectedHash] of snapshot) {
+    const abs = assertSafeRelativePath(root, relPath);
+    const stat = lstatOrNull(abs);
+    const actualHash =
+      stat === null
+        ? null
+        : stat.isFile()
+          ? sha256Hex(readFileSync(abs, "utf8"))
+          : `non-file:${stat.mode}`;
+    if (actualHash !== expectedHash) {
+      throw new Error(
+        `Workspace file "${relPath}" changed during staged validation; aborting --apply without modifying files.`,
+      );
+    }
+  }
+}
+
 export function applyDesignSystemEmit(
   root: string,
   ir: DesignSystemIR,
   options: EmitOptions = {},
 ): EmitApplyResult {
   const plan = planDesignSystemEmit(root, ir, options);
+  const preValidationSnapshot = snapshotTargetHashes(root, plan);
   const stagedRoot = stageWorkspaceForValidation(root, plan);
   const backupRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-backup-"));
   let keepBackupOnRestoreFailure = false;
@@ -1208,6 +1297,9 @@ export function applyDesignSystemEmit(
     if (findings.length > 0) {
       return { applied: false, plan, findings };
     }
+
+    // Recheck target existence & hashes right before mutation so concurrent saves are never lost
+    assertSnapshotUnchanged(root, preValidationSnapshot);
 
     const backedUpDirs: string[] = [];
     const backedUpFiles: string[] = [];

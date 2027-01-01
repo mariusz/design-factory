@@ -45,7 +45,7 @@ export function loadPrivatePatterns(root: string, env: NodeJS.ProcessEnv = proce
     patterns.push(...parsePatternLines(readFileSync(filePath, "utf8")));
   }
 
-  const fromEnv = env.PRIVATE_PATTERNS;
+  const fromEnv = env["PRIVATE_PATTERNS"];
 
   if (fromEnv !== undefined && fromEnv.trim().length > 0) {
     patterns.push(...parsePatternLines(fromEnv.replaceAll(",", "\n")));

@@ -52,7 +52,7 @@ describe("Figma design system adapter", () => {
     expect(ir.tokens["--color-surface-canvas"]).toBe("#f7fafc");
     expect(ir.tokens["--color-surface-card"]).toBe("var(--color-surface-canvas)");
     expect(ir.tokens["--radius-default"]).toBe("8px");
-    expect(ir.modes?.dark?.["--color-surface-canvas"]).toBe("#0f1724");
+    expect(ir.modes?.["dark"]?.["--color-surface-canvas"]).toBe("#0f1724");
     expect(ir.typeFamilies).toEqual(["Plus Jakarta Sans"]);
 
     const mockEmpty: typeof fetch = async () =>

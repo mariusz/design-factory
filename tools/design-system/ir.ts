@@ -122,7 +122,9 @@ const safeImportSpecifierSchema = z
     if (
       /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ||
       /^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/.test(value) ||
-      value.includes("..")
+      value.includes("..") ||
+      value.includes("?") ||
+      value.includes("#")
     ) {
       ctx.addIssue({
         code: "custom",

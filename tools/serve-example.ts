@@ -1,7 +1,17 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type OutgoingHttpHeaders, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+export type ExampleRequest = {
+  readonly url?: string | undefined;
+  readonly method?: string | undefined;
+};
+
+export type ExampleResponse = {
+  writeHead(statusCode: number, headers?: OutgoingHttpHeaders): unknown;
+  end(chunk?: string | Buffer): unknown;
+};
 
 const DEFAULT_PORT = 4173;
 const HOST = "127.0.0.1";
@@ -18,7 +28,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
 };
 
-function sendError(res: ServerResponse, status: number, message: string, extraHeaders?: Record<string, string>): void {
+function sendError(res: ExampleResponse, status: number, message: string, extraHeaders?: Record<string, string>): void {
   const body = `${message}\n`;
   res.writeHead(status, {
     "Content-Type": "text/plain; charset=utf-8",
@@ -115,10 +125,10 @@ function hasTraversal(decodedPath: string): boolean {
 
 export function createExampleRequestHandler(
   root: string,
-): (req: IncomingMessage, res: ServerResponse) => void {
+): (req: ExampleRequest, res: ExampleResponse) => void {
   const repoRoot = realpathSync(root);
 
-  return (req: IncomingMessage, res: ServerResponse) => {
+  return (req: ExampleRequest, res: ExampleResponse) => {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "HEAD") {
       sendError(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
@@ -192,7 +202,7 @@ export function createExampleServer(root: string): Server {
 }
 
 function parsePort(argv: string[], env: NodeJS.ProcessEnv): number {
-  let rawPort: string | undefined = env.PORT;
+  let rawPort: string | undefined = env["PORT"];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
