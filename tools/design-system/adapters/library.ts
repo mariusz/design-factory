@@ -3,7 +3,11 @@ import path from "node:path";
 
 import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
 import { NPM_PACKAGE_NAME_PATTERN } from "../source.ts";
-import { extractRootTokenMap, normalizeTokenEntries } from "../tokens.ts";
+import {
+  extractFontFamiliesFromTokenMap,
+  extractRootTokenMap,
+  normalizeTokenEntries,
+} from "../tokens.ts";
 import { parseFigmaPayloadToIR } from "./figma.ts";
 
 export type LibraryAdapterOptions = {
@@ -27,16 +31,6 @@ type PackageJsonShape = {
   readonly peerDependencies?: Record<string, string>;
   readonly dependencies?: Record<string, string>;
 };
-
-const GENERIC_FONTS = new Set([
-  "sans-serif",
-  "serif",
-  "monospace",
-  "system-ui",
-  "ui-sans-serif",
-  "ui-serif",
-  "ui-monospace",
-]);
 
 function assertContainedPath(root: string, candidate: string, label: string): string {
   if (path.isAbsolute(candidate) || candidate.includes("..")) {
@@ -335,12 +329,21 @@ function discoverTypeEntries(
 function resolveRelativeDts(fromFile: string, specifier: string, pkgDir: string): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const base = path.resolve(path.dirname(fromFile), specifier);
-  const strippedJs = base.replace(/\.[cm]?js$/, "");
+  const jsMatch = /^(.*)\.(m|c)?js$/.exec(base);
+  const stripped = jsMatch?.[1] ?? base;
+  const extPrefix = jsMatch?.[2] ?? "";
   const candidates = [
-    `${strippedJs}.d.ts`,
+    ...(extPrefix.length > 0 ? [`${stripped}.d.${extPrefix}ts`] : []),
+    `${stripped}.d.ts`,
+    `${stripped}.d.mts`,
+    `${stripped}.d.cts`,
     `${base}.d.ts`,
+    `${base}.d.mts`,
+    `${base}.d.cts`,
     path.join(base, "index.d.ts"),
-    ...(base.endsWith(".d.ts") ? [base] : []),
+    path.join(base, "index.d.mts"),
+    path.join(base, "index.d.cts"),
+    ...(base.endsWith(".d.ts") || base.endsWith(".d.mts") || base.endsWith(".d.cts") ? [base] : []),
   ];
   const realPkg = realpathSync(pkgDir);
   for (const candidate of candidates) {
@@ -353,6 +356,57 @@ function resolveRelativeDts(fromFile: string, specifier: string, pkgDir: string)
   return undefined;
 }
 
+function stripTsComments(source: string): string {
+  let out = "";
+  let i = 0;
+  let quote: '"' | "'" | "`" | null = null;
+
+  while (i < source.length) {
+    const ch = source[i] ?? "";
+    const next = source[i + 1] ?? "";
+
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
 function isPascalCaseComponentSymbol(symbol: string): boolean {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(symbol)) return false;
   if (/^(?:Props|Options|Config|Context|Theme|Variant|Tokens?)$/.test(symbol)) return false;
@@ -363,24 +417,35 @@ function isPascalCaseComponentSymbol(symbol: string): boolean {
 function classifyDtsDeclarations(text: string): {
   readonly valueNames: Set<string>;
   readonly typeOnlyNames: Set<string>;
+  readonly importedValues: Map<string, { readonly specifier: string; readonly importedName: string }>;
 } {
+  const clean = stripTsComments(text);
   const valueNames = new Set<string>();
   const typeOnlyNames = new Set<string>();
+  const importedValues = new Map<string, { readonly specifier: string; readonly importedName: string }>();
 
-  for (const match of text.matchAll(
+  for (const match of clean.matchAll(
     /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:const|function|class|var|let|enum)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     if (match[1] !== undefined) valueNames.add(match[1]);
   }
-  for (const match of text.matchAll(
+  for (const match of clean.matchAll(
     /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
       typeOnlyNames.add(match[1]);
     }
   }
+  // Track `import type * as Ns from "..."`
+  for (const match of clean.matchAll(
+    /(?:^|\n)\s*import\s+type\s+\*\s+as\s+([A-Z][A-Za-z0-9]*)\s+from\s*["'][^"']+["']/g,
+  )) {
+    if (match[1] !== undefined && !valueNames.has(match[1])) {
+      typeOnlyNames.add(match[1]);
+    }
+  }
   // Track `import type { A, B as C }` and `import type DefaultType`
-  for (const match of text.matchAll(
+  for (const match of clean.matchAll(
     /(?:^|\n)\s*import\s+type\s+(?:([A-Z][A-Za-z0-9]*)\s*(?:,\s*)?)?(?:\{([^}]+)\})?\s*from\s*["'][^"']+["']/g,
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
@@ -398,23 +463,98 @@ function classifyDtsDeclarations(text: string): {
       }
     }
   }
-  // Track inline type specifiers in `import { type Foo, type Bar as Baz, Value } from "..."`
-  for (const match of text.matchAll(
-    /(?:^|\n)\s*import\s+(?!type\b)(?:[A-Za-z0-9_$]+\s*,\s*)?\{([^}]+)\}\s*from\s*["'][^"']+["']/g,
+  // Track inline type specifiers and non-type named imports in `import { type Foo, Bar as Baz } from "..."`
+  for (const match of clean.matchAll(
+    /(?:^|\n)\s*import\s+(?!type\b)(?:[A-Za-z0-9_$]+\s*,\s*)?\{([^}]+)\}\s*from\s*["']([^"']+)["']/g,
   )) {
-    if (match[1] === undefined) continue;
-    for (const part of match[1].split(",")) {
+    const body = match[1];
+    const specifier = match[2];
+    if (body === undefined || specifier === undefined) continue;
+    for (const part of body.split(",")) {
       const cleaned = part.trim();
-      if (!cleaned.startsWith("type ")) continue;
-      const body = cleaned.slice("type ".length).trim();
-      const aliasParts = body.split(/\s+as\s+/);
-      const local = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
-      if (/^[A-Z][A-Za-z0-9]*$/.test(local) && !valueNames.has(local)) {
-        typeOnlyNames.add(local);
+      if (cleaned.length === 0) continue;
+      if (cleaned.startsWith("type ")) {
+        const inner = cleaned.slice("type ".length).trim();
+        const aliasParts = inner.split(/\s+as\s+/);
+        const local = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
+        if (/^[A-Z][A-Za-z0-9]*$/.test(local) && !valueNames.has(local)) {
+          typeOnlyNames.add(local);
+        }
+      } else {
+        const aliasParts = cleaned.split(/\s+as\s+/);
+        const importedName = (aliasParts[0] ?? "").trim();
+        const local = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
+        if (/^[A-Z][A-Za-z0-9]*$/.test(local) && !valueNames.has(local)) {
+          importedValues.set(local, { specifier, importedName });
+        }
       }
     }
   }
-  return { valueNames, typeOnlyNames };
+  return { valueNames, typeOnlyNames, importedValues };
+}
+
+function isExportedSymbolTypeOnly(
+  filePath: string,
+  symbolName: string,
+  pkgDir: string,
+  visited = new Set<string>(),
+  depth = 0,
+): boolean {
+  if (depth > 4) return false;
+  const visitKey = `${filePath}:${symbolName}`;
+  if (visited.has(visitKey)) return false;
+  visited.add(visitKey);
+
+  const text = stripTsComments(readFileSync(filePath, "utf8"));
+  const { valueNames, typeOnlyNames, importedValues } = classifyDtsDeclarations(text);
+
+  if (valueNames.has(symbolName)) return false;
+  if (typeOnlyNames.has(symbolName)) return true;
+
+  const imported = importedValues.get(symbolName);
+  if (imported !== undefined) {
+    const resolved = resolveRelativeDts(filePath, imported.specifier, pkgDir);
+    if (resolved !== undefined) {
+      return isExportedSymbolTypeOnly(resolved, imported.importedName, pkgDir, visited, depth + 1);
+    }
+  }
+
+  for (const match of text.matchAll(
+    /\bexport\s+(type\s+)?\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
+  )) {
+    const isExportType = match[1] !== undefined;
+    const body = match[2];
+    const fromSpec = match[3];
+    if (body === undefined) continue;
+    for (const part of body.split(",")) {
+      const cleaned = part.trim();
+      if (cleaned.length === 0) continue;
+      const inlineType = cleaned.startsWith("type ");
+      const inner = inlineType ? cleaned.slice("type ".length).trim() : cleaned;
+      const aliasParts = inner.split(/\s+as\s+/);
+      const localName = (aliasParts[0] ?? "").trim();
+      const exportedName = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
+      if (exportedName !== symbolName) continue;
+      if (isExportType || inlineType) return true;
+      if (fromSpec !== undefined) {
+        const resolved = resolveRelativeDts(filePath, fromSpec, pkgDir);
+        if (resolved !== undefined) {
+          return isExportedSymbolTypeOnly(resolved, localName, pkgDir, visited, depth + 1);
+        }
+      }
+    }
+  }
+
+  for (const match of text.matchAll(/\bexport\s+\*\s+from\s+["']([^"']+)["']/g)) {
+    const specifier = match[1];
+    if (specifier === undefined) continue;
+    const resolved = resolveRelativeDts(filePath, specifier, pkgDir);
+    if (resolved !== undefined && isExportedSymbolTypeOnly(resolved, symbolName, pkgDir, visited, depth + 1)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function scanDtsFile(
@@ -427,8 +567,8 @@ function scanDtsFile(
   if (depth > 2 || visited.has(filePath)) return;
   visited.add(filePath);
 
-  const text = readFileSync(filePath, "utf8");
-  const { valueNames, typeOnlyNames } = classifyDtsDeclarations(text);
+  const text = stripTsComments(readFileSync(filePath, "utf8"));
+  const { valueNames, typeOnlyNames, importedValues } = classifyDtsDeclarations(text);
 
   // Direct value exports: export declare const/function/class Button
   for (const match of text.matchAll(
@@ -440,7 +580,7 @@ function scanDtsFile(
     }
   }
 
-  // Named value re-exports: export { Button, Card as PanelCard } from "./..." (excluding `export type { ... }` and local type-only declarations)
+  // Named value re-exports: export { Button, Card as PanelCard } from "./..." (excluding `export type { ... }` and type-only declarations/chains)
   for (const match of text.matchAll(
     /\bexport\s+(?!type\b)\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
   )) {
@@ -448,13 +588,8 @@ function scanDtsFile(
     const fromSpecifier = match[2];
     if (body === undefined) continue;
 
-    let targetDeclInfo: { readonly valueNames: Set<string>; readonly typeOnlyNames: Set<string> } | undefined;
-    if (fromSpecifier !== undefined) {
-      const resolvedTarget = resolveRelativeDts(filePath, fromSpecifier, pkgDir);
-      if (resolvedTarget !== undefined) {
-        targetDeclInfo = classifyDtsDeclarations(readFileSync(resolvedTarget, "utf8"));
-      }
-    }
+    const resolvedTarget =
+      fromSpecifier !== undefined ? resolveRelativeDts(filePath, fromSpecifier, pkgDir) : undefined;
 
     for (const part of body.split(",")) {
       const cleaned = part.trim();
@@ -466,10 +601,19 @@ function scanDtsFile(
 
       if (fromSpecifier === undefined) {
         if (typeOnlyNames.has(localName) && !valueNames.has(localName)) continue;
+        const imported = importedValues.get(localName);
+        if (imported !== undefined) {
+          const importedFile = resolveRelativeDts(filePath, imported.specifier, pkgDir);
+          if (
+            importedFile !== undefined &&
+            isExportedSymbolTypeOnly(importedFile, imported.importedName, pkgDir)
+          ) {
+            continue;
+          }
+        }
       } else if (
-        targetDeclInfo !== undefined &&
-        targetDeclInfo.typeOnlyNames.has(localName) &&
-        !targetDeclInfo.valueNames.has(localName)
+        resolvedTarget !== undefined &&
+        isExportedSymbolTypeOnly(resolvedTarget, localName, pkgDir)
       ) {
         continue;
       }
@@ -502,25 +646,6 @@ function symbolToTitle(symbol: string): string {
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[-_]+/g, " ")
     .trim();
-}
-
-function extractFamiliesFromTokens(tokens: Readonly<Record<string, string>>): string[] {
-  const families = new Set<string>();
-  for (const [name, value] of Object.entries(tokens)) {
-    if (!name.includes("font")) continue;
-    for (const part of value.split(",")) {
-      const cleaned = part.replace(/["']/g, "").trim();
-      if (
-        cleaned.length > 0 &&
-        !cleaned.startsWith("var(") &&
-        !GENERIC_FONTS.has(cleaned.toLowerCase()) &&
-        !/^[\d.]/.test(cleaned)
-      ) {
-        families.add(cleaned);
-      }
-    }
-  }
-  return [...families].sort();
 }
 
 export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions): DesignSystemIR {
@@ -601,7 +726,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
           throw new Error(`Library token CSS normalization failed: ${normalized.errors.join("; ")}`);
         }
         tokens = normalized.tokens;
-        typeFamilies = extractFamiliesFromTokens(tokens);
+        typeFamilies = extractFontFamiliesFromTokenMap(tokens);
       }
 
       const hasModes = Object.values(modes ?? {}).some((m) => Object.keys(m).length > 0);
@@ -618,16 +743,23 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   for (const entry of discovery.entries) {
     const entrySymbols = new Set<string>();
     scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols);
-    const entryImportPath =
-      libraryPackage !== undefined
-        ? entry.subpath !== undefined
-          ? `${libraryPackage}/${entry.subpath}`
-          : libraryPackage
-        : entry.runtimePkgRelPath !== undefined
-          ? `./${libraryRepoPath}/${entry.runtimePkgRelPath}`
-          : entry.subpath !== undefined
-            ? `./${libraryRepoPath}/${entry.subpath}`
-            : `./${libraryRepoPath}`;
+    let entryImportPath: string | undefined;
+    if (libraryPackage !== undefined) {
+      entryImportPath =
+        entry.subpath !== undefined ? `${libraryPackage}/${entry.subpath}` : libraryPackage;
+    } else if (entry.runtimePkgRelPath !== undefined) {
+      entryImportPath = `./${libraryRepoPath}/${entry.runtimePkgRelPath}`;
+    }
+
+    if (entryImportPath === undefined) {
+      if (entrySymbols.size > 0) {
+        throw new Error(
+          `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx) for exported components.`,
+        );
+      }
+      continue;
+    }
+
     for (const symbol of entrySymbols) {
       if (!discoveredImports.has(symbol)) {
         discoveredImports.set(symbol, entryImportPath);
@@ -642,7 +774,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         ? libraryPackage
         : discovery.rootRuntimePkgRelPath !== undefined
           ? `./${libraryRepoPath}/${discovery.rootRuntimePkgRelPath}`
-          : `./${libraryRepoPath}`;
+          : undefined;
 
     for (const symbol of options.components) {
       const trimmed = symbol.trim();
@@ -650,8 +782,12 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       const discovered = discoveredImports.get(trimmed);
       if (discovered !== undefined) {
         componentImports.set(trimmed, discovered);
-      } else if (discovery.hasRootExport) {
+      } else if (discovery.hasRootExport && rootFallbackImport !== undefined) {
         componentImports.set(trimmed, rootFallbackImport);
+      } else if (libraryRepoPath !== undefined && rootFallbackImport === undefined) {
+        throw new Error(
+          `Local library "${libraryRepoPath}" has no resolvable runtime entry file for component "${trimmed}".`,
+        );
       } else {
         throw new Error(
           `Component "${trimmed}" was not found in any public export subpath of "${libraryPackage ?? libraryRepoPath}", and the package does not export a root entry ".".`,
@@ -690,8 +826,11 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   }
 
   const ref = libraryPackage ?? libraryRepoPath ?? importSpecifier;
+  const hasTokenData =
+    Object.keys(tokens).length > 0 ||
+    Object.values(modes ?? {}).some((modeMap) => Object.keys(modeMap).length > 0);
   const tokensSource =
-    !options.componentsOnly && Object.keys(tokens).length > 0
+    !options.componentsOnly && hasTokenData
       ? options.tokensPath !== undefined
         ? { kind: "local" as const, ref: options.tokensPath.replace(/^\.\//, "") }
         : { kind: "library" as const, ref }

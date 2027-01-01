@@ -1,6 +1,7 @@
 {
   "name": "@example/acme-ui",
   "version": "1.4.0",
+  "main": "index.js",
   "style": "tokens.css",
   "types": "index.d.ts",
   "peerDependencies": {

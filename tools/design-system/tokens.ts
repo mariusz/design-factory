@@ -13,11 +13,61 @@ const RELATIVE_ASSET_REF_PATTERNS: readonly RegExp[] = [
   /url\(\s*"([^"]+)"\s*\)/gi,
   /url\(\s*'([^']+)'\s*\)/gi,
   /url\(\s*([^)'"\s]+)\s*\)/gi,
-  /\b(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi,
-  /\bsrcset\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
+  /\b(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))/gi,
+  /\bsrcset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))/gi,
   /\]\(\s*<([^>\r\n]+)>/gi,
   /\]\(\s*([^)\s<>]+)/gi,
 ];
+
+function extractImageSetUrls(text: string): string[] {
+  const urls: string[] = [];
+  const lower = text.toLowerCase();
+  let i = 0;
+
+  while (i < text.length) {
+    const stdIdx = lower.indexOf("image-set(", i);
+    const wkIdx = lower.indexOf("-webkit-image-set(", i);
+    let start = -1;
+    let openOffset = 0;
+    if (stdIdx !== -1 && (wkIdx === -1 || stdIdx < wkIdx)) {
+      start = stdIdx;
+      openOffset = "image-set(".length;
+    } else if (wkIdx !== -1) {
+      start = wkIdx;
+      openOffset = "-webkit-image-set(".length;
+    }
+    if (start === -1) break;
+
+    let cursor = start + openOffset;
+    let depth = 1;
+    let quote: '"' | "'" | null = null;
+    while (cursor < text.length && depth > 0) {
+      const ch = text[cursor] ?? "";
+      if (quote !== null) {
+        if (ch === "\\" && cursor + 1 < text.length) {
+          cursor += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        cursor += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(") depth += 1;
+      else if (ch === ")") depth -= 1;
+      cursor += 1;
+    }
+
+    const body = text.slice(start + openOffset, depth === 0 ? cursor - 1 : cursor);
+    for (const m of body.matchAll(/"([^"]+)"|'([^']+)'/g)) {
+      const candidate = m[1] ?? m[2];
+      if (candidate !== undefined) urls.push(candidate);
+    }
+    i = cursor;
+  }
+
+  return urls;
+}
 
 function decodeHtmlUrlEntities(raw: string): string {
   return raw
@@ -96,6 +146,11 @@ export function validateAssetUrls(text: string): string | null {
         if (error !== null) return error;
       }
     }
+  }
+
+  for (const candidate of extractImageSetUrls(text)) {
+    const error = inspectAssetCandidate(candidate);
+    if (error !== null) return error;
   }
 
   return null;
@@ -201,18 +256,51 @@ function collectTopLevelRootBodies(css: string, rootBodies: string[]): void {
   let i = 0;
   let depth = 0;
   let selectorStart = 0;
+  let quote: '"' | "'" | null = null;
 
   while (i < css.length) {
-    const ch = css[i];
+    const ch = css[i] ?? "";
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < css.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i += 1;
+      continue;
+    }
+
     if (ch === "{") {
       if (depth === 0) {
         const selector = css.slice(selectorStart, i).trim();
         const blockStart = i + 1;
         depth = 1;
         i += 1;
+        let innerQuote: '"' | "'" | null = null;
         while (i < css.length && depth > 0) {
-          if (css[i] === "{") depth += 1;
-          else if (css[i] === "}") depth -= 1;
+          const innerCh = css[i] ?? "";
+          if (innerQuote !== null) {
+            if (innerCh === "\\" && i + 1 < css.length) {
+              i += 2;
+              continue;
+            }
+            if (innerCh === innerQuote) innerQuote = null;
+            i += 1;
+            continue;
+          }
+          if (innerCh === '"' || innerCh === "'") {
+            innerQuote = innerCh;
+          } else if (innerCh === "{") {
+            depth += 1;
+          } else if (innerCh === "}") {
+            depth -= 1;
+          }
           i += 1;
         }
         const blockEnd = i - 1;
@@ -416,64 +504,144 @@ export function normalizeTokenEntries(
   return { tokens, errors };
 }
 
+const ANY_CUSTOM_PROP_NAME = /^--[\w-]+$/;
+
 function parseTopLevelVarCalls(expr: string): { readonly name: string; readonly fallback?: string }[] {
   const results: { readonly name: string; readonly fallback?: string }[] = [];
   const lower = expr.toLowerCase();
   let i = 0;
+  let quote: '"' | "'" | null = null;
 
   while (i < expr.length) {
-    const idx = lower.indexOf("var(", i);
-    if (idx === -1) break;
-    let cursor = idx + 4;
-    let depth = 1;
-    let quote: '"' | "'" | null = null;
-    let commaIdx = -1;
-
-    while (cursor < expr.length && depth > 0) {
-      const ch = expr[cursor] ?? "";
-      if (quote !== null) {
-        if (ch === "\\" && cursor + 1 < expr.length) {
-          cursor += 2;
-          continue;
-        }
-        if (ch === quote) quote = null;
-        cursor += 1;
+    const ch = expr[i] ?? "";
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < expr.length) {
+        i += 2;
         continue;
       }
-      if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === "(") {
-        depth += 1;
-      } else if (ch === ")") {
-        depth -= 1;
-        if (depth === 0) break;
-      } else if (ch === "," && depth === 1 && commaIdx === -1) {
-        commaIdx = cursor;
-      }
-      cursor += 1;
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i += 1;
+      continue;
     }
 
-    if (depth === 0) {
-      const rawName = (commaIdx === -1 ? expr.slice(idx + 4, cursor) : expr.slice(idx + 4, commaIdx)).trim();
-      const fallback = commaIdx === -1 ? undefined : expr.slice(commaIdx + 1, cursor).trim();
-      if (TOKEN_NAME_PATTERN.test(rawName)) {
-        results.push({ name: rawName, ...(fallback !== undefined ? { fallback } : {}) });
+    const prev = i > 0 ? (expr[i - 1] ?? "") : "";
+    if (lower.startsWith("var(", i) && !/[\w-]/.test(prev)) {
+      let cursor = i + 4;
+      let depth = 1;
+      let innerQuote: '"' | "'" | null = null;
+      let commaIdx = -1;
+
+      while (cursor < expr.length && depth > 0) {
+        const innerCh = expr[cursor] ?? "";
+        if (innerQuote !== null) {
+          if (innerCh === "\\" && cursor + 1 < expr.length) {
+            cursor += 2;
+            continue;
+          }
+          if (innerCh === innerQuote) innerQuote = null;
+          cursor += 1;
+          continue;
+        }
+        if (innerCh === '"' || innerCh === "'") {
+          innerQuote = innerCh;
+        } else if (innerCh === "(") {
+          depth += 1;
+        } else if (innerCh === ")") {
+          depth -= 1;
+          if (depth === 0) break;
+        } else if (innerCh === "," && depth === 1 && commaIdx === -1) {
+          commaIdx = cursor;
+        }
+        cursor += 1;
       }
-      i = cursor + 1;
-    } else {
-      i = idx + 4;
+
+      if (depth === 0) {
+        const rawName = (commaIdx === -1 ? expr.slice(i + 4, cursor) : expr.slice(i + 4, commaIdx)).trim();
+        const fallback = commaIdx === -1 ? undefined : expr.slice(commaIdx + 1, cursor).trim();
+        if (ANY_CUSTOM_PROP_NAME.test(rawName)) {
+          results.push({ name: rawName, ...(fallback !== undefined ? { fallback } : {}) });
+        }
+        i = cursor + 1;
+        continue;
+      }
     }
+
+    i += 1;
   }
 
   return results;
 }
 
-function extractAllVarNames(expr: string): string[] {
-  const names: string[] = [];
-  for (const match of expr.matchAll(/var\(\s*(--[a-z][\w-]*)\b/g)) {
-    if (match[1] !== undefined) names.push(match[1]);
+function collectAllVarNamesRecursive(expr: string, out: string[]): void {
+  for (const call of parseTopLevelVarCalls(expr)) {
+    out.push(call.name);
+    if (call.fallback !== undefined) {
+      collectAllVarNamesRecursive(call.fallback, out);
+    }
   }
-  return names;
+}
+
+const GENERIC_AND_KEYWORD_FONTS = new Set([
+  "sans-serif",
+  "serif",
+  "monospace",
+  "system-ui",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+  "cursive",
+  "fantasy",
+  "emoji",
+  "math",
+  "fangsong",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "normal",
+  "bold",
+  "bolder",
+  "lighter",
+  "italic",
+  "oblique",
+]);
+
+const FONT_FAMILY_TOKEN_PATTERN =
+  /(?:^|-)font(?:-(?:family|display|body|sans|serif|mono|heading|text|code))?(?:-[a-z0-9]+)?$/i;
+
+const NON_FAMILY_FONT_TOKEN_PATTERN =
+  /font-(?:size|weight|style|variant|stretch|feature|optical|kerning|synthesis)|line-height|letter-spacing/i;
+
+export function extractFontFamiliesFromTokenMap(
+  tokens: Readonly<Record<string, string>>,
+): string[] {
+  const families = new Set<string>();
+  for (const [name, value] of Object.entries(tokens)) {
+    if (!FONT_FAMILY_TOKEN_PATTERN.test(name) || NON_FAMILY_FONT_TOKEN_PATTERN.test(name)) {
+      continue;
+    }
+    if (/\b(?:clamp|calc|min|max|var|minmax|fit-content)\s*\(/i.test(value)) {
+      continue;
+    }
+    for (const part of value.split(",")) {
+      const cleaned = part.replace(/["']/g, "").trim();
+      if (
+        cleaned.length === 0 ||
+        GENERIC_AND_KEYWORD_FONTS.has(cleaned.toLowerCase()) ||
+        /^[\d.]/.test(cleaned) ||
+        /[()]/.test(cleaned)
+      ) {
+        continue;
+      }
+      families.add(cleaned);
+    }
+  }
+  return [...families].sort();
 }
 
 /**
@@ -515,7 +683,9 @@ export function validateCssTokenReferences(
     visiting.add(node);
     const val = scopeMap.get(node);
     if (val !== undefined) {
-      for (const ref of extractAllVarNames(val)) {
+      const refs: string[] = [];
+      collectAllVarNamesRecursive(val, refs);
+      for (const ref of refs) {
         if (scopeMap.has(ref)) {
           dfs(ref, [...stack, node]);
         }

@@ -415,6 +415,21 @@ describe("design system staged atomic emitter", () => {
           components: [],
         }),
       ).toThrow(/Malformed managed markers/);
+
+      // Lone README marker rejects instead of duplicating markers
+      writeFileSync(path.join(dir, "tokens.css"), `:root { --surface: #e7eef0; --brand-ink: #1a2428; }\n`);
+      writeFileSync(
+        path.join(dir, "design-system/README.md"),
+        `# DS\n\n<!-- design-system:managed:start -->\n| Component | Folder | Category |\n| --- | --- | --- |\n`,
+      );
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          tokens: {},
+          modes: undefined,
+          components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }],
+        }),
+      ).toThrow(/Malformed managed markers/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

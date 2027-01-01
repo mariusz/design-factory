@@ -8,7 +8,11 @@ import { z } from "zod";
 
 import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
 import { loadDesignSystemSource, sanitizeProvenanceUrl } from "../source.ts";
-import { extractRootTokenMap, normalizeTokenEntries } from "../tokens.ts";
+import {
+  extractFontFamiliesFromTokenMap,
+  extractRootTokenMap,
+  normalizeTokenEntries,
+} from "../tokens.ts";
 import { parseFigmaPayloadToIR } from "./figma.ts";
 
 export type StorybookAdapterOptions = {
@@ -245,16 +249,6 @@ const storiesLegacySchema = z
   })
   .passthrough();
 
-const GENERIC_FONTS = new Set([
-  "sans-serif",
-  "serif",
-  "monospace",
-  "system-ui",
-  "ui-sans-serif",
-  "ui-serif",
-  "ui-monospace",
-]);
-
 function sanitizeStoryImportPath(rawPath: string | undefined): string | undefined {
   if (rawPath === undefined) return undefined;
   const trimmed = rawPath.trim().split("?")[0]?.split("#")[0] ?? "";
@@ -281,6 +275,7 @@ function slugifySegment(value: string): string {
 }
 
 function parseStoryTitle(title: string): {
+  readonly exactKey: string;
   readonly fullKey: string;
   readonly leafSlug: string;
   readonly fullSlug: string;
@@ -298,26 +293,13 @@ function parseStoryTitle(title: string): {
   const fullSlug = slugifySegment(segments.join("-"));
 
   return {
+    exactKey: segments.join("/"),
     fullKey: segments.map(slugifySegment).join("/"),
     leafSlug,
     fullSlug,
     displayTitle,
     ...(category !== undefined ? { category } : {}),
   };
-}
-
-function extractFamiliesFromTokens(tokens: Readonly<Record<string, string>>): string[] {
-  const families = new Set<string>();
-  for (const [name, value] of Object.entries(tokens)) {
-    if (!name.includes("font")) continue;
-    for (const part of value.split(",")) {
-      const cleaned = part.replace(/["']/g, "").trim();
-      if (cleaned.length > 0 && !cleaned.startsWith("var(") && !GENERIC_FONTS.has(cleaned.toLowerCase()) && !/^[\d.]/.test(cleaned)) {
-        families.add(cleaned);
-      }
-    }
-  }
-  return [...families].sort();
 }
 
 function loadTokensFromFile(tokensPath: string): {
@@ -344,7 +326,7 @@ function loadTokensFromFile(tokensPath: string): {
 
   return {
     tokens: normalized.tokens,
-    typeFamilies: extractFamiliesFromTokens(normalized.tokens),
+    typeFamilies: extractFontFamiliesFromTokenMap(normalized.tokens),
   };
 }
 
@@ -528,9 +510,10 @@ export async function loadStorybookDesignSystem(
   }
 
   const entries = parseManifestEntries(rawManifest);
-  const groupedByFullTitle = new Map<
+  const groupedByExactTitle = new Map<
     string,
     {
+      readonly fullKey: string;
       readonly leafSlug: string;
       readonly fullSlug: string;
       readonly title: string;
@@ -544,14 +527,15 @@ export async function loadStorybookDesignSystem(
     if (entry.type === "docs" || entry.tags?.includes("docs-only")) continue;
 
     const parsed = parseStoryTitle(entry.title);
-    const existing = groupedByFullTitle.get(parsed.fullKey);
+    const existing = groupedByExactTitle.get(parsed.exactKey);
     if (existing !== undefined) {
       existing.variants.add(entry.name);
       continue;
     }
 
     const safeImport = sanitizeStoryImportPath(entry.importPath);
-    groupedByFullTitle.set(parsed.fullKey, {
+    groupedByExactTitle.set(parsed.exactKey, {
+      fullKey: parsed.fullKey,
       leafSlug: parsed.leafSlug,
       fullSlug: parsed.fullSlug,
       title: parsed.displayTitle,
@@ -567,19 +551,37 @@ export async function loadStorybookDesignSystem(
   const priorSlugs = existingSource?.storybookSlugs ?? {};
   const assignedSlugs = new Map<string, string>();
   const claimedSlugs = new Set<string>(Object.values(priorSlugs));
+  const usedTitleKeys = new Set<string>();
 
-  const sortedGrouped = [...groupedByFullTitle.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const sortedGrouped = [...groupedByExactTitle.entries()].sort(([a], [b]) => a.localeCompare(b));
 
-  for (const [fullKey] of sortedGrouped) {
-    const prior = priorSlugs[fullKey];
+  const allocateTitleKey = (preferred: string): string => {
+    if (!usedTitleKeys.has(preferred)) {
+      usedTitleKeys.add(preferred);
+      return preferred;
+    }
+    let counter = 2;
+    while (usedTitleKeys.has(`${preferred}-${counter}`)) {
+      counter += 1;
+    }
+    const next = `${preferred}-${counter}`;
+    usedTitleKeys.add(next);
+    return next;
+  };
+
+  const titleKeysByExact = new Map<string, string>();
+  for (const [exactKey, data] of sortedGrouped) {
+    const titleKey = allocateTitleKey(data.fullKey);
+    titleKeysByExact.set(exactKey, titleKey);
+    const prior = priorSlugs[titleKey];
     if (prior !== undefined) {
-      assignedSlugs.set(fullKey, prior);
+      assignedSlugs.set(exactKey, prior);
     }
   }
 
   const leafCounts = new Map<string, number>();
-  for (const [fullKey, data] of sortedGrouped) {
-    if (assignedSlugs.has(fullKey)) continue;
+  for (const [exactKey, data] of sortedGrouped) {
+    if (assignedSlugs.has(exactKey)) continue;
     leafCounts.set(data.leafSlug, (leafCounts.get(data.leafSlug) ?? 0) + 1);
   }
 
@@ -599,14 +601,15 @@ export async function loadStorybookDesignSystem(
 
   const storybookSlugs: Record<string, string> = {};
   const components: IRComponent[] = sortedGrouped
-    .map(([fullKey, data]) => {
-      let slug = assignedSlugs.get(fullKey);
+    .map(([exactKey, data]) => {
+      let slug = assignedSlugs.get(exactKey);
       if (slug === undefined) {
         const canUseLeaf =
           (leafCounts.get(data.leafSlug) ?? 0) === 1 && !claimedSlugs.has(data.leafSlug);
         slug = canUseLeaf ? allocateUniqueSlug(data.leafSlug) : allocateUniqueSlug(data.fullSlug);
       }
-      storybookSlugs[fullKey] = slug;
+      const titleKey = titleKeysByExact.get(exactKey) ?? data.fullKey;
+      storybookSlugs[titleKey] = slug;
       return {
         slug,
         title: data.title,

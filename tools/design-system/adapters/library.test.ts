@@ -42,7 +42,7 @@ describe("Connected library design system adapter", () => {
       const source = loadDesignSystemSource(dir);
       expect(source?.mode).toBe("connected");
       expect(source?.library?.components?.["status-pill"]).toEqual({
-        importPath: "./tools/design-system/fixtures/library",
+        importPath: "./tools/design-system/fixtures/library/index.js",
         exportName: "StatusPill",
       });
     } finally {
@@ -236,6 +236,30 @@ describe("Connected library design system adapter", () => {
       });
       expect(jsSubIr.components.map((c) => c.exportName)).toEqual(["Button"]);
       expect(jsSubIr.source.library?.components?.button?.importPath).toBe("@acme/js-sub/button");
+
+      // 6. Strips JSDoc comments, excludes `import type * as Ns` and transitive type-only re-exports, and rejects declaration-only local libraries
+      const chainPkg = path.join(dir, "node_modules/@acme/chain");
+      mkdirSync(path.join(chainPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(chainPkg, "package.json"),
+        JSON.stringify({ name: "@acme/chain", version: "1.0.0", types: "./dist/index.d.ts" }),
+      );
+      writeFileSync(path.join(chainPkg, "dist/types.d.mts"), "export interface HiddenSize { px: number; }\n");
+      writeFileSync(path.join(chainPkg, "dist/mid.d.mts"), `export { HiddenSize } from "./types.mjs";\n`);
+      writeFileSync(
+        path.join(chainPkg, "dist/index.d.ts"),
+        `/**\n * Example:\n * export declare const FakeExample: () => void;\n */\nimport type * as TypeNs from "./types.mjs";\nimport { HiddenSize } from "./mid.mjs";\nexport declare const RealButton: () => void;\nexport { TypeNs, HiddenSize };\n`,
+      );
+      const chainIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/chain" });
+      expect(chainIr.components.map((c) => c.exportName)).toEqual(["RealButton"]);
+
+      const declOnlyLocal = path.join(dir, "decl-only");
+      mkdirSync(declOnlyLocal, { recursive: true });
+      writeFileSync(path.join(declOnlyLocal, "package.json"), JSON.stringify({ name: "decl-only", types: "index.d.ts" }));
+      writeFileSync(path.join(declOnlyLocal, "index.d.ts"), "export declare const Ghost: () => void;\n");
+      expect(() =>
+        loadConnectedLibraryDesignSystem({ root: dir, libraryPath: "decl-only" }),
+      ).toThrow(/no resolvable runtime entry/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

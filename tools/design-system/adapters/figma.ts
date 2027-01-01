@@ -95,22 +95,22 @@ function rgbaToCss(color: { r: number; g: number; b: number; a?: number }): stri
   return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
 }
 
-function dtcgPathToTokenName(rawPath: string): string {
-  const segments = rawPath
-    .trim()
-    .split(".")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0);
-  if (segments.length > 1 && segments[segments.length - 1] === "$root") {
-    segments.pop();
+function isFigmaFontFamilyVariable(
+  variable: { readonly name: string; readonly resolvedType?: string; readonly scopes?: readonly string[] },
+): boolean {
+  if (variable.resolvedType !== undefined && variable.resolvedType !== "STRING") {
+    return false;
   }
-  return normalizeTokenName(segments.join("."));
+  if (variable.scopes?.includes("FONT_FAMILY")) {
+    return true;
+  }
+  return FONT_KEY_HINT.test(variable.name);
 }
 
 function formatDtcgShadow(
   value: unknown,
   tokenPath: string,
-  exactPathMap?: ReadonlyMap<string, string>,
+  exactPathMap: ReadonlyMap<string, string>,
 ): string {
   if (typeof value === "string") {
     const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
@@ -148,24 +148,21 @@ function formatDtcgShadow(
 function resolveDtcgAlias(
   rawAliasPath: string,
   referencingPath: string,
-  exactPathMap?: ReadonlyMap<string, string>,
+  exactPathMap: ReadonlyMap<string, string>,
 ): string {
   const trimmed = rawAliasPath.trim();
-  if (exactPathMap !== undefined) {
-    const exactTarget = exactPathMap.get(trimmed);
-    if (exactTarget === undefined) {
-      throw new Error(`Unresolved DTCG alias "{${trimmed}}" referenced by "${referencingPath}"`);
-    }
-    return `var(${exactTarget})`;
+  const exactTarget = exactPathMap.get(trimmed);
+  if (exactTarget === undefined) {
+    throw new Error(`Unresolved DTCG alias "{${trimmed}}" referenced by "${referencingPath}"`);
   }
-  return `var(${dtcgPathToTokenName(trimmed)})`;
+  return `var(${exactTarget})`;
 }
 
 function formatDtcgValue(
   value: unknown,
-  tokenType?: string,
-  tokenPath = "<token>",
-  exactPathMap?: ReadonlyMap<string, string>,
+  tokenType: string | undefined,
+  tokenPath: string,
+  exactPathMap: ReadonlyMap<string, string>,
 ): string {
   if (typeof value === "string") {
     const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
@@ -604,7 +601,7 @@ export function parseFigmaPayloadToIR(
           variable.scopes,
         );
         defaultEntries.push({ rawName: variable.name, value: formatted });
-        if (FONT_KEY_HINT.test(variable.name)) {
+        if (isFigmaFontFamilyVariable(variable)) {
           for (const family of extractFamiliesFromFontValue(formatted)) {
             fontFamilies.add(family);
           }
@@ -623,7 +620,7 @@ export function parseFigmaPayloadToIR(
           variable.name,
           variable.scopes,
         );
-        if (FONT_KEY_HINT.test(variable.name)) {
+        if (isFigmaFontFamilyVariable(variable)) {
           for (const family of extractFamiliesFromFontValue(formatted)) {
             fontFamilies.add(family);
           }

@@ -171,6 +171,7 @@ describe("frame lint", () => {
     // Allowed "Inter Tight" must not be flagged by the "Inter" unslop needle
     const interTightSources = {
       ...sources,
+      tokensCss: `:root {\n  --surface: #f7f9fb;\n}\n`,
       allowedFamilies: new Set(["inter tight", "sans-serif"]),
     };
     expect(

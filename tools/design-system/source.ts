@@ -107,6 +107,7 @@ function assertNoForbiddenSecretKeys(
     (currentPath.length === 2 && currentPath[0] === "library" && currentPath[1] === "components") ||
     (currentPath.length === 1 &&
       (currentPath[0] === "managedTokenRefs" ||
+        currentPath[0] === "managedVariants" ||
         currentPath[0] === "storybookSlugs" ||
         currentPath[0] === "managedImplHashes" ||
         currentPath[0] === "managedScaffoldHashes"));
@@ -241,6 +242,9 @@ export const designSystemSourceSchema = z
     components: sourceProvenanceSchema.optional(),
     library: libraryBindingSchema.optional(),
     managedTokenRefs: z
+      .record(z.string().regex(COMPONENT_SLUG_PATTERN), z.array(z.string().trim().min(1)))
+      .optional(),
+    managedVariants: z
       .record(z.string().regex(COMPONENT_SLUG_PATTERN), z.array(z.string().trim().min(1)))
       .optional(),
     storybookSlugs: z

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   extractDefinedTokens,
+  extractFontFamiliesFromTokenMap,
   extractReferencedCssTokens,
   extractRootTokenMap,
   normalizeTokenEntries,
   normalizeTokenName,
   validateAssetUrls,
+  validateCssTokenReferences,
   validateModeName,
   validateTokenValue,
 } from "./tokens.ts";
@@ -140,5 +142,36 @@ describe("design system token utilities", () => {
     const nestedMap = extractRootTokenMap(nestedWithTrailingRoot);
     expect(nestedMap.get("--a")).toBe("#111");
     expect(nestedMap.get("--b")).toBe("#222");
+
+    // Round 7: image-set(), unquoted src with =/&, quoted braces before :root, VAR() cycles & quoted "var(--x)"
+    expect(
+      validateAssetUrls(`background-image: image-set("hero.png?signature=abc" 1x, "hero@2x.png" 2x);`),
+    ).toMatch(/signature/);
+    expect(
+      validateAssetUrls(`background-image: -webkit-image-set('hero.png?token=xyz' 1x);`),
+    ).toMatch(/token/);
+    expect(validateAssetUrls(`<img src=img/logo.png?w=2&token=dummy>`)).toMatch(/token/);
+    expect(validateAssetUrls(`<img srcset=img/a.png?w=1&sig=deadbeef>`)).toMatch(/sig/);
+
+    const quotedBraceBeforeRoot = `.code::before { content: "{"; } :root { --glyph: "}"; --brand: #1d4ed8; }`;
+    const quotedBraceMap = extractRootTokenMap(quotedBraceBeforeRoot);
+    expect(quotedBraceMap.get("--brand")).toBe("#1d4ed8");
+
+    expect(() =>
+      validateCssTokenReferences(new Map([["--a", "VAR(--b)"], ["--b", "VAR(--a)"]]), ":root"),
+    ).toThrow(/Cyclic CSS variable reference/);
+    expect(() =>
+      validateCssTokenReferences(new Map([["--btn", "var(--ColorMissing)"]]), ":root"),
+    ).toThrow(/Unresolved CSS variable reference --ColorMissing/);
+    expect(() =>
+      validateCssTokenReferences(new Map([["--label", '"var(--not-a-ref)"']]), ":root"),
+    ).not.toThrow();
+    expect(
+      extractFontFamiliesFromTokenMap({
+        "--font-body": '"Inter Tight", sans-serif',
+        "--font-weight-bold": "bold",
+        "--font-size-fluid": "clamp(1rem, 2vw, 1.5rem)",
+      }),
+    ).toEqual(["Inter Tight"]);
   });
 });

@@ -79,21 +79,45 @@ const BUNDLE_FILE_NAMES = new Set([
   "component.css",
 ]);
 
-const SKELETON_IMPL_HASHES: Readonly<Record<string, string>> = {
+const SKELETON_BUNDLE_FILE_HASHES: Readonly<Record<string, string>> = {
+  "design-system/components/badge/spec.yaml": "1b6f26f7e6db37c501667402065630b551e0e3bf6ac21e4bfc25f99fe3777a73",
+  "design-system/components/badge/guidelines.yaml": "a4dc4e375790e8dce7a34a866a5b525b9e26aac5ef57d44d8d00a5bad57a18e6",
+  "design-system/components/badge/description.md": "fb60e111ae6b4f1d74a5c77b64aee02777b709d06af3a01fbc6f516e7f22335d",
   "design-system/components/badge/component.html": "7cceeb33aa7480233391b6806f0e150c7acb50ab9f9c8688830b4d2c0b4490bd",
   "design-system/components/badge/component.css": "181c4f4d446ae6412a87ad94821c270e4d69724f6fab3168fa19062d755f2ab6",
+  "design-system/components/button/spec.yaml": "5eea3ba798625f4811959881e41a5f30aba366036c5c6c5959018c95fc4c0bc4",
+  "design-system/components/button/guidelines.yaml": "c139acb016f3d2b4fd94cee023db59d88c42d8218d400e8b14cc2c70c4eab3e0",
+  "design-system/components/button/description.md": "ce258e279c0e0cfa0879da41f2b64f2589fb0ae28c2621680963109935a9edda",
   "design-system/components/button/component.html": "24d46f0b7b6338eda189690ca142c6a9f24b0fa18da2e62e8b3642039c48e23a",
   "design-system/components/button/component.css": "949430c0b2a03461594f4299f0f8d251c55e2cd1e85b53f2be453eb02a1ce335",
+  "design-system/components/data-table/spec.yaml": "4f8abbe9462b3b1442181488ccc44457c13891191d6946a8a88b94cb00895a47",
+  "design-system/components/data-table/guidelines.yaml": "037a4803c3acf2d80011720397392870d3035eab4231261bdca1c010a175322d",
+  "design-system/components/data-table/description.md": "d34fa6e7aa5927b79153f4aa8c1c84bbf68b2866af03feb1959e70a87d120710",
   "design-system/components/data-table/component.html": "9dd91ed2cac74cf30a15984df445f43f406868cfb0762fd873be05774a1ec9fb",
   "design-system/components/data-table/component.css": "6a9c349bc130e568ee856817c3dab54ef1e1404587e0aaab2e35454c8b4b782c",
+  "design-system/components/empty-state/spec.yaml": "5fcb9863ced391a6886fa9e2eb92cecb2648d3de20518b6268b2708e88a48ad1",
+  "design-system/components/empty-state/guidelines.yaml": "6010a691c1864628137b3801caa40663368efdf5b8a36040abc8bc67e397ea2a",
+  "design-system/components/empty-state/description.md": "7bd1c670ae9ddd9eb8cf57ae1e89a8b10116964a7312046ea688afb121c89358",
   "design-system/components/empty-state/component.html": "274aaf4eaad41767a534cb60019f53f7e13ecd74d85f8b9bc464b8bd6d00b60b",
   "design-system/components/empty-state/component.css": "5007fa970ca5cd35deba183d51dca742a0d117a01c33514653df2e958354b6b7",
+  "design-system/components/form-control/spec.yaml": "64f340bc8e3c264f4b8230292d7e39760b651622cc4d37d314ae3685b0c24f12",
+  "design-system/components/form-control/guidelines.yaml": "e4d474b3d211177c909f91519b4885c741b3da248ba2c32986d6c951d6b460fa",
+  "design-system/components/form-control/description.md": "3732f5a887bd71553aa400e5e032f3adca671565b9a84fb7a023482b6af4972b",
   "design-system/components/form-control/component.html": "64bfe643aad5061a28c9da8384c2551fbe5e7f5052f4b4925e4bbd915d60a233",
   "design-system/components/form-control/component.css": "abfce2d80fbfd1d4689eb5b8dc905adceccab47fb054a0c96fdfa9c44eb92b9e",
+  "design-system/components/notice/spec.yaml": "19e505cff4ffdf6d4c4b7e475968b1e71b55e20a83a8798465f9af1432114c8f",
+  "design-system/components/notice/guidelines.yaml": "6d7f848d3512d82f3a3e8fa5b160016fb344fc2c8a331349eea39485ffa2c1cf",
+  "design-system/components/notice/description.md": "b50e2280e28341f1ec579ce9530a6588a2a31f63829cbfa586bb3f5d8f777bd5",
   "design-system/components/notice/component.html": "d6b2a0244475ec8d9793372dd474e39005acabc7207addbad09bad2cb82cbe11",
   "design-system/components/notice/component.css": "f1658000adc9327b770548b2f66f4df670d71339185a6daa03aa497eba938529",
+  "design-system/components/outcome-bars/spec.yaml": "795cf560755bf8b3d2fb722cfd2b028a78641b05b18f066ee23ae0c5423c196f",
+  "design-system/components/outcome-bars/guidelines.yaml": "48a14dc8433fecd6edba64b26b31162f287b19da69fe63c749bb8986cf3e4acc",
+  "design-system/components/outcome-bars/description.md": "af9dcace9dd6588d936567ceeaeea6666b7b6805382ad54cf0ec5a5c07014e36",
   "design-system/components/outcome-bars/component.html": "fd9ba7b9017fbecc7236b2589c4ee0083780871957326c1c343571cb744055a0",
   "design-system/components/outcome-bars/component.css": "443fd6d26936b23d957944150ca66a40dd8b492f13d55372e36ff3e26a88d56f",
+  "design-system/components/panel-kpi/spec.yaml": "b06b511293680800f8883cfe5e734045723f12f86a0cd51ef15db6c84bc6e65f",
+  "design-system/components/panel-kpi/guidelines.yaml": "a57af2d6785429620f4331fa9dbdee7b592bb97f04d0886b621bbf8c2863f311",
+  "design-system/components/panel-kpi/description.md": "b171514e7f555ac067042e9979da03b386d4f799d001249b555a53248b566ebf",
   "design-system/components/panel-kpi/component.html": "c97f8737b5ae06868c212ce74b325b7334ac23cc78e584ac3f09f301d528bb1f",
   "design-system/components/panel-kpi/component.css": "5cf577a4ff590d597431fbe2e18a2bff27b278f9ebe152767707448c65088953",
 };
@@ -102,17 +126,11 @@ function sha256Hex(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-function isUnmodifiedSkeletonImpl(relPath: string, content: string): boolean {
-  const expectedHash = SKELETON_IMPL_HASHES[relPath];
+function isUnmodifiedSkeletonFile(relPath: string, content: string): boolean {
+  const expectedHash = SKELETON_BUNDLE_FILE_HASHES[relPath];
   if (expectedHash === undefined) return false;
   return sha256Hex(content) === expectedHash;
 }
-
-const SKELETON_COMPONENT_SLUGS = new Set(
-  Object.keys(SKELETON_IMPL_HASHES)
-    .map((key) => /^design-system\/components\/([^/]+)\//.exec(key)?.[1])
-    .filter((slug): slug is string => slug !== undefined),
-);
 
 function hasActualTokenValues(ir: DesignSystemIR): boolean {
   return (
@@ -191,9 +209,6 @@ function assertOwnedBundleDirForPruning(
   const stat = lstatOrNull(absDir);
   if (stat === null || !stat.isDirectory()) return;
 
-  const slug = path.posix.basename(relDir);
-  const isSkeletonSlug = SKELETON_COMPONENT_SLUGS.has(slug);
-
   for (const entry of readdirSync(absDir, { withFileTypes: true })) {
     if (entry.isSymbolicLink() || entry.isDirectory() || !BUNDLE_FILE_NAMES.has(entry.name)) {
       throw new Error(
@@ -204,22 +219,16 @@ function assertOwnedBundleDirForPruning(
     const fileRel = `${relDir}/${entry.name}`;
     const content = readFileSync(path.join(absDir, entry.name), "utf8");
     const hash = sha256Hex(content);
+    const ownedSkeleton = isUnmodifiedSkeletonFile(fileRel, content);
+    const ownedGenerated =
+      entry.name === "component.html" || entry.name === "component.css"
+        ? existingSource?.managedImplHashes?.[fileRel] === hash
+        : existingSource?.managedScaffoldHashes?.[fileRel] === hash;
 
-    if (entry.name === "component.html" || entry.name === "component.css") {
-      const ownedSkeleton = isUnmodifiedSkeletonImpl(fileRel, content);
-      const ownedGenerated = existingSource?.managedImplHashes?.[fileRel] === hash;
-      if (!ownedSkeleton && !ownedGenerated) {
-        throw new Error(
-          `Refusing to prune "${relDir}" because "${entry.name}" is hand-authored or locally modified. Remove it manually if intended.`,
-        );
-      }
-    } else if (entry.name === "guidelines.yaml" || entry.name === "description.md") {
-      const ownedGenerated = existingSource?.managedScaffoldHashes?.[fileRel] === hash;
-      if (!isSkeletonSlug && !ownedGenerated) {
-        throw new Error(
-          `Refusing to prune "${relDir}" because "${entry.name}" is hand-authored or locally modified. Remove it manually if intended.`,
-        );
-      }
+    if (!ownedSkeleton && !ownedGenerated) {
+      throw new Error(
+        `Refusing to prune "${relDir}" because "${entry.name}" is hand-authored or locally modified. Remove it manually if intended.`,
+      );
     }
   }
 }
@@ -466,20 +475,19 @@ export function mergeSourceManifest(
   const hasIncomingTokens = hasActualTokenValues(ir);
   const hasIncomingComponents = ir.components.length > 0;
   const preserveExistingComponents = !hasIncomingComponents;
-  const componentsOnlyImport = !hasIncomingTokens && hasIncomingComponents;
   const isSourceReplacement =
     hasIncomingComponents &&
     (ir.mode === "connected" ||
-      (existing?.components?.ref !== undefined &&
-        ir.source.components?.ref !== undefined &&
-        existing.components.ref !== ir.source.components.ref));
+      (existing?.components?.kind !== undefined &&
+        ir.source.components?.kind !== undefined &&
+        existing.components.kind !== ir.source.components.kind));
 
   const nextMode =
     preserveExistingComponents && existing?.mode === "connected"
       ? "connected"
       : ir.mode;
 
-  const nextTokens = componentsOnlyImport
+  const nextTokens = !hasIncomingTokens
     ? existing?.tokens
     : (ir.source.tokens ?? existing?.tokens);
 
@@ -510,6 +518,20 @@ export function mergeSourceManifest(
       }
     } else if (isSourceReplacement) {
       delete nextManagedTokenRefs[component.slug];
+    }
+  }
+
+  const nextManagedVariants: Record<string, string[]> = {};
+  for (const [slug, variants] of Object.entries(existing?.managedVariants ?? {})) {
+    if (!prunedSet.has(slug) && variants.length > 0) {
+      nextManagedVariants[slug] = [...variants];
+    }
+  }
+  for (const component of ir.components) {
+    if (component.variants !== undefined && component.variants.length > 0) {
+      nextManagedVariants[component.slug] = [...new Set(component.variants)];
+    } else if (isSourceReplacement) {
+      delete nextManagedVariants[component.slug];
     }
   }
 
@@ -551,6 +573,9 @@ export function mergeSourceManifest(
     ...(Object.keys(nextManagedTokenRefs).length > 0
       ? { managedTokenRefs: nextManagedTokenRefs }
       : {}),
+    ...(Object.keys(nextManagedVariants).length > 0
+      ? { managedVariants: nextManagedVariants }
+      : {}),
     ...(Object.keys(nextStorybookSlugs).length > 0
       ? { storybookSlugs: nextStorybookSlugs }
       : {}),
@@ -567,7 +592,8 @@ function buildComponentSpec(
   component: IRComponent,
   existingRawYaml?: string,
   previouslyManagedTokenKeys?: readonly string[],
-  clearManagedTokenRefsOnOmission = false,
+  clearManagedOnSourceChange = false,
+  previouslyManagedVariants?: readonly string[],
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
     const parsed: unknown = parse(existingRawYaml);
@@ -587,7 +613,7 @@ function buildComponentSpec(
 
     if (
       component.tokenRefs !== undefined ||
-      (clearManagedTokenRefsOnOmission && (previouslyManagedTokenKeys?.length ?? 0) > 0)
+      (clearManagedOnSourceChange && (previouslyManagedTokenKeys?.length ?? 0) > 0)
     ) {
       const def = (merged.default ?? {}) as Record<string, unknown>;
       const elements = (def.elements ?? {}) as Record<string, unknown>;
@@ -621,6 +647,33 @@ function buildComponentSpec(
         enum: [...new Set(component.variants)],
       };
       merged.props = props;
+    } else if (
+      clearManagedOnSourceChange &&
+      previouslyManagedVariants !== undefined &&
+      previouslyManagedVariants.length > 0 &&
+      merged.props !== null &&
+      typeof merged.props === "object" &&
+      !Array.isArray(merged.props)
+    ) {
+      const props = merged.props as Record<string, unknown>;
+      const existingVariant = props.variant;
+      if (
+        existingVariant !== null &&
+        typeof existingVariant === "object" &&
+        !Array.isArray(existingVariant)
+      ) {
+        const currentEnum = (existingVariant as { enum?: unknown }).enum;
+        if (
+          Array.isArray(currentEnum) &&
+          currentEnum.length === previouslyManagedVariants.length &&
+          currentEnum.every((v, i) => v === previouslyManagedVariants[i])
+        ) {
+          delete props.variant;
+          if (Object.keys(props).length === 0) {
+            delete merged.props;
+          }
+        }
+      }
     }
 
     return merged;
@@ -738,7 +791,7 @@ function mergeDesignSystemReadme(
   ];
   const managedTable = tableLines.join("\n");
 
-  if (existingReadme.includes(MD_START) && existingReadme.includes(MD_END)) {
+  if (existingReadme.includes(MD_START) || existingReadme.includes(MD_END)) {
     return replaceManagedRegion(existingReadme, managedTable, MD_START, MD_END);
   }
 
@@ -837,11 +890,11 @@ export function planDesignSystemEmit(
   conflicts.push(...mergedDesign.conflicts);
   recordWrite("DESIGN.md", mergedDesign.content);
 
-  const clearManagedTokenRefsOnOmission =
+  const clearManagedOnSourceChange =
     ir.mode === "connected" ||
-    (existingSource?.components?.ref !== undefined &&
-      ir.source.components?.ref !== undefined &&
-      existingSource.components.ref !== ir.source.components.ref);
+    (existingSource?.components?.kind !== undefined &&
+      ir.source.components?.kind !== undefined &&
+      existingSource.components.kind !== ir.source.components.kind);
 
   // 4. Component bundles
   for (const component of ir.components) {
@@ -850,17 +903,23 @@ export function planDesignSystemEmit(
     const existingSpecRaw = existsSync(path.join(root, specRel))
       ? readFileSync(path.join(root, specRel), "utf8")
       : undefined;
-    recordWrite(
-      specRel,
-      stringify(
-        buildComponentSpec(
-          component,
-          existingSpecRaw,
-          existingSource?.managedTokenRefs?.[component.slug],
-          clearManagedTokenRefsOnOmission,
-        ),
+    const nextSpecYaml = stringify(
+      buildComponentSpec(
+        component,
+        existingSpecRaw,
+        existingSource?.managedTokenRefs?.[component.slug],
+        clearManagedOnSourceChange,
+        existingSource?.managedVariants?.[component.slug],
       ),
     );
+    recordWrite(specRel, nextSpecYaml);
+    const existingSpecOwned =
+      existingSpecRaw === undefined ||
+      isUnmodifiedSkeletonFile(specRel, existingSpecRaw) ||
+      existingSource?.managedScaffoldHashes?.[specRel] === sha256Hex(existingSpecRaw);
+    if (existingSpecOwned) {
+      nextScaffoldHashes[specRel] = sha256Hex(nextSpecYaml);
+    }
 
     const guidelinesRel = `${base}/guidelines.yaml`;
     const guidelinesAbs = path.join(root, guidelinesRel);
@@ -908,7 +967,7 @@ export function planDesignSystemEmit(
           const existingImpl = readFileSync(staleAbs, "utf8");
           const lastManagedImplHash = existingSource?.managedImplHashes?.[staleRel];
           const isManagedUnchanged =
-            isUnmodifiedSkeletonImpl(staleRel, existingImpl) ||
+            isUnmodifiedSkeletonFile(staleRel, existingImpl) ||
             (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
           if (!isManagedUnchanged) {
             throw new Error(
@@ -937,7 +996,7 @@ export function planDesignSystemEmit(
           if (existingImpl !== nextImpl) {
             const lastManagedImplHash = existingSource?.managedImplHashes?.[implRel];
             const isSafeToOverwrite =
-              isUnmodifiedSkeletonImpl(implRel, existingImpl) ||
+              isUnmodifiedSkeletonFile(implRel, existingImpl) ||
               (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
             if (!isSafeToOverwrite) {
               throw new Error(

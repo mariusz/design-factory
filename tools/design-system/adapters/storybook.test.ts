@@ -207,6 +207,20 @@ describe("Storybook design system adapter", () => {
       await expect(
         loadStorybookDesignSystem({ storybookDir: sbDir, tokensPath: emptyTokens, root: dir }),
       ).rejects.toThrow(/yielded no :root or mode tokens/);
+
+      // Distinct exact titles ("Forms/TextField" vs "Forms/Text Field") must not merge
+      writeFileSync(
+        path.join(sbDir, "index.json"),
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "forms-textfield--a": { id: "forms-textfield--a", name: "Default", title: "Forms/TextField", type: "story" },
+            "forms-text-field--b": { id: "forms-text-field--b", name: "Default", title: "Forms/Text Field", type: "story" },
+          },
+        }),
+      );
+      const distinctIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      expect(distinctIr.components).toHaveLength(2);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
