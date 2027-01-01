@@ -103,11 +103,16 @@ function assertNoForbiddenSecretKeys(
 
   if (value === null || typeof value !== "object") return;
 
-  const isLibraryComponentsMap =
-    currentPath.length === 2 && currentPath[0] === "library" && currentPath[1] === "components";
+  const isSlugMap =
+    (currentPath.length === 2 && currentPath[0] === "library" && currentPath[1] === "components") ||
+    (currentPath.length === 1 &&
+      (currentPath[0] === "managedTokenRefs" ||
+        currentPath[0] === "storybookSlugs" ||
+        currentPath[0] === "managedImplHashes" ||
+        currentPath[0] === "managedScaffoldHashes"));
 
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (!isLibraryComponentsMap && FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
+    if (!isSlugMap && FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
       ctx.addIssue({
         code: "custom",
         path: [...currentPath, key],
@@ -180,6 +185,9 @@ const libraryComponentBindingSchema = z
   })
   .strict();
 
+export const NPM_PACKAGE_NAME_PATTERN =
+  /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+
 const safePackageNameSchema = z
   .string()
   .trim()
@@ -189,12 +197,14 @@ const safePackageNameSchema = z
       isAuthorityUri(value) ||
       ABSOLUTE_HOST_PATH_PATTERN.test(value) ||
       value.includes("..") ||
+      value === "." ||
+      !NPM_PACKAGE_NAME_PATTERN.test(value) ||
       /[\0\r\n]/.test(value) ||
       /<!--|-->/.test(value)
     ) {
       ctx.addIssue({
         code: "custom",
-        message: "package must be a valid npm package name, not an absolute or traversal path",
+        message: "package must be a valid npm package name, not a relative, absolute, or traversal path",
       });
     }
   });
@@ -229,6 +239,15 @@ export const designSystemSourceSchema = z
     library: libraryBindingSchema.optional(),
     managedTokenRefs: z
       .record(z.string().regex(COMPONENT_SLUG_PATTERN), z.array(z.string().trim().min(1)))
+      .optional(),
+    storybookSlugs: z
+      .record(z.string().trim().min(1), z.string().regex(COMPONENT_SLUG_PATTERN))
+      .optional(),
+    managedImplHashes: z
+      .record(z.string().trim().min(1), z.string().regex(/^[a-f0-9]{64}$/))
+      .optional(),
+    managedScaffoldHashes: z
+      .record(z.string().trim().min(1), z.string().regex(/^[a-f0-9]{64}$/))
       .optional(),
   })
   .strict()

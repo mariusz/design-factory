@@ -6,6 +6,7 @@ import {
   extractRootTokenMap,
   normalizeTokenEntries,
   normalizeTokenName,
+  validateAssetUrls,
   validateModeName,
   validateTokenValue,
 } from "./tokens.ts";
@@ -101,5 +102,22 @@ describe("design system token utilities", () => {
     expect(validateModeName("DarkMode")).toBe(false);
     expect(validateTokenValue("1rem")).toBeNull();
     expect(validateTokenValue("")).toMatch(/empty/);
+
+    // HTML &amp;-encoded presigned URLs, relative CSS asset URLs, malformed percent-encoding, and quoted semicolons
+    expect(
+      validateAssetUrls(
+        `<img src="https://bucket.s3.amazonaws.com/hero.png?w=100&amp;X-Amz-Signature=deadbeef" />`,
+      ),
+    ).toMatch(/X-Amz-Signature/);
+    expect(validateAssetUrls(`background: url(/assets/bg.png?access_token=secret123);`)).toMatch(
+      /access_token/,
+    );
+    expect(validateAssetUrls(`![img](https://cdn.example.com/a.png?sig=abc)`)).toMatch(/sig/);
+    expect(validateAssetUrls(`https://example.com:bad/?%ZZ=1`)).toBeNull();
+
+    const dataUriCss = `:root { --icon: url("data:image/svg+xml;utf8,<svg></svg>"); }`;
+    const parsedData = extractRootTokenMap(dataUriCss);
+    expect(parsedData.get("--icon")).toContain(";utf8,");
+    expect(validateTokenValue(parsedData.get("--icon") ?? "")).toMatch(/semicolon/);
   });
 });

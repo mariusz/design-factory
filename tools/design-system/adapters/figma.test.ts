@@ -191,5 +191,56 @@ describe("Figma design system adapter", () => {
         },
       }),
     ).toThrow(/Duplicate Figma mode slug/);
+
+    // Shadow arrays and cubicBezier format cleanly; missing/cyclic aliases and unsupported composites are rejected without leaking URLs
+    const composites = parseFigmaPayloadToIR({
+      motion: {
+        ease: { $type: "cubicBezier", $value: [0.2, 0, 0, 1] },
+      },
+      elevation: {
+        card: {
+          $type: "shadow",
+          $value: [
+            { offsetX: "0px", offsetY: "2px", blur: "8px", color: "rgba(0, 0, 0, 0.12)" },
+            { offsetX: "0px", offsetY: "1px", blur: "2px", color: "rgba(0, 0, 0, 0.08)" },
+          ],
+        },
+      },
+    });
+    expect(composites.tokens["--motion-ease"]).toBe("cubic-bezier(0.2, 0, 0, 1)");
+    expect(composites.tokens["--elevation-card"]).toBe(
+      "0px 2px 8px rgba(0, 0, 0, 0.12), 0px 1px 2px rgba(0, 0, 0, 0.08)",
+    );
+
+    expect(() =>
+      parseFigmaPayloadToIR({
+        color: { broken: { $type: "color", $value: "{color.nonexistent}" } },
+      }),
+    ).toThrow(/Unresolved DTCG alias/);
+
+    expect(() =>
+      parseFigmaPayloadToIR({
+        color: {
+          a: { $type: "color", $value: "{color.b}" },
+          b: { $type: "color", $value: "{color.a}" },
+        },
+      }),
+    ).toThrow(/Cyclic DTCG alias/);
+
+    try {
+      parseFigmaPayloadToIR({
+        secret: {
+          bad: {
+            $type: "gradient",
+            $value: { url: "https://cdn.example.com/a.png?X-Amz-Signature=LEAKED_SECRET" },
+          },
+        },
+      });
+      expect.unreachable("should reject unsupported composite");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      expect(msg).toMatch(/Unsupported DTCG token \$value at "secret\.bad"/);
+      expect(msg).not.toContain("LEAKED_SECRET");
+    }
   });
 });

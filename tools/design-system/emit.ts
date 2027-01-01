@@ -24,7 +24,11 @@ import {
   loadDesignSystemSource,
   SOURCE_MANIFEST_PATH,
 } from "./source.ts";
-import { validateAssetUrls } from "./tokens.ts";
+import {
+  extractDefinedTokens,
+  extractRootTokenMap,
+  validateAssetUrls,
+} from "./tokens.ts";
 
 const CSS_START = "/* design-system:managed:start */";
 const CSS_END = "/* design-system:managed:end */";
@@ -88,16 +92,82 @@ const SKELETON_IMPL_HASHES: Readonly<Record<string, string>> = {
   "design-system/components/notice/component.html": "d6b2a0244475ec8d9793372dd474e39005acabc7207addbad09bad2cb82cbe11",
   "design-system/components/notice/component.css": "f1658000adc9327b770548b2f66f4df670d71339185a6daa03aa497eba938529",
   "design-system/components/outcome-bars/component.html": "fd9ba7b9017fbecc7236b2589c4ee0083780871957326c1c343571cb744055a0",
-  "design-system/components/outcome-bars/component.css": "b0c68e0c9a6256704fe5e72c07b7d09fbd9f63e1d0aa411f871ceee8bb89b7e7",
+  "design-system/components/outcome-bars/component.css": "443fd6d26936b23d957944150ca66a40dd8b492f13d55372e36ff3e26a88d56f",
   "design-system/components/panel-kpi/component.html": "c97f8737b5ae06868c212ce74b325b7334ac23cc78e584ac3f09f301d528bb1f",
   "design-system/components/panel-kpi/component.css": "5cf577a4ff590d597431fbe2e18a2bff27b278f9ebe152767707448c65088953",
 };
 
+function sha256Hex(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
 function isUnmodifiedSkeletonImpl(relPath: string, content: string): boolean {
   const expectedHash = SKELETON_IMPL_HASHES[relPath];
   if (expectedHash === undefined) return false;
-  const actualHash = createHash("sha256").update(content, "utf8").digest("hex");
-  return actualHash === expectedHash;
+  return sha256Hex(content) === expectedHash;
+}
+
+function extractDirectVarRefs(value: string): string[] {
+  const refs: string[] = [];
+  for (const match of value.matchAll(/var\(\s*(--[a-z][\w-]*)\s*(,|\))/g)) {
+    const token = match[1];
+    const delim = match[2];
+    // Only require resolution when no fallback value is provided
+    if (token !== undefined && delim === ")") {
+      refs.push(token);
+    }
+  }
+  return refs;
+}
+
+function validateTokenReferenceGraph(
+  baseTokens: ReadonlyMap<string, string>,
+  modeTokens: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): void {
+  const checkScope = (label: string, scopeMap: ReadonlyMap<string, string>) => {
+    for (const [name, value] of scopeMap) {
+      for (const ref of extractDirectVarRefs(value)) {
+        if (!scopeMap.has(ref)) {
+          throw new Error(`Unresolved CSS variable reference ${ref} in ${label} token ${name}`);
+        }
+      }
+    }
+
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const dfs = (node: string, stack: string[]) => {
+      if (visited.has(node)) return;
+      if (visiting.has(node)) {
+        const cycleStart = stack.indexOf(node);
+        const cycle = [...stack.slice(cycleStart), node].join(" -> ");
+        throw new Error(`Cyclic CSS variable reference in ${label}: ${cycle}`);
+      }
+      visiting.add(node);
+      const val = scopeMap.get(node);
+      if (val !== undefined) {
+        for (const ref of extractDirectVarRefs(val)) {
+          if (scopeMap.has(ref)) {
+            dfs(ref, [...stack, node]);
+          }
+        }
+      }
+      visiting.delete(node);
+      visited.add(node);
+    };
+
+    for (const key of scopeMap.keys()) {
+      dfs(key, []);
+    }
+  };
+
+  checkScope(":root", baseTokens);
+  for (const [modeName, overrides] of Object.entries(modeTokens)) {
+    const mergedMode = new Map(baseTokens);
+    for (const [k, v] of Object.entries(overrides)) {
+      mergedMode.set(k, v);
+    }
+    checkScope(`mode "${modeName}"`, mergedMode);
+  }
 }
 
 function lstatOrNull(targetPath: string) {
@@ -240,7 +310,7 @@ export function mergeDesignMd(
       const gBody = next.slice(gStart, gEnd);
 
       const recognizedSkeletonRule =
-        /^\s*-\s+Never use pure\s+`?#(?:000000|ffffff)`?(?:\s+or\s+`?#(?:000000|ffffff)`?)?\.?\s*(?:Paint grounds with semantic tokens(?:\s+from\s+`tokens\.css`)?\.)?\s*$/i;
+        /^\s*-\s+Never use pure\s+`?#(?:000000|ffffff)`?(?:\s+or\s+`?#(?:000000|ffffff)`?)?\.?\s*(?:Paint grounds with (?:semantic tokens(?:\s+from\s+`tokens\.css`)?|`--surface`,\s*`--surface-raised`,\s*and\s*`--surface-sunken`)\.)?\s*$/i;
 
       const updatedBody = gBody
         .split("\n")
@@ -337,14 +407,10 @@ export function mergeDesignMd(
   if (sectionBody.includes(MD_START) && sectionBody.includes(MD_END)) {
     updatedSectionBody = replaceManagedRegion(sectionBody, managedBullets, MD_START, MD_END);
   } else {
-    const trailingProse = sectionBody
-      .split("\n")
-      .filter((line) => !/^\s*[-*]\s+/.test(line))
-      .join("\n")
-      .trim();
+    const trimmedBody = sectionBody.trim();
     updatedSectionBody =
-      trailingProse.length > 0
-        ? `\n\n${managedSection}\n\n${trailingProse}\n`
+      trimmedBody.length > 0
+        ? `\n\n${trimmedBody}\n\n${managedSection}\n`
         : `\n\n${managedSection}\n`;
   }
 
@@ -357,7 +423,11 @@ export function mergeDesignMd(
 export function mergeSourceManifest(
   existing: DesignSystemSource | null,
   ir: DesignSystemIR,
-  options: { readonly prunedSlugs?: readonly string[] } = {},
+  options: {
+    readonly prunedSlugs?: readonly string[];
+    readonly nextImplHashes?: Readonly<Record<string, string>>;
+    readonly nextScaffoldHashes?: Readonly<Record<string, string>>;
+  } = {},
 ): DesignSystemSource {
   const hasIncomingTokens = Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0;
   const hasIncomingComponents = ir.components.length > 0;
@@ -401,6 +471,35 @@ export function mergeSourceManifest(
     }
   }
 
+  const nextStorybookSlugs: Record<string, string> = {};
+  for (const [titleKey, slug] of Object.entries(existing?.storybookSlugs ?? {})) {
+    if (!prunedSet.has(slug)) {
+      nextStorybookSlugs[titleKey] = slug;
+    }
+  }
+  for (const [titleKey, slug] of Object.entries(ir.source.storybookSlugs ?? {})) {
+    nextStorybookSlugs[titleKey] = slug;
+  }
+
+  const filterPrunedPaths = (map: Readonly<Record<string, string>>): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const [relPath, hash] of Object.entries(map)) {
+      const slugMatch = /^design-system\/components\/([^/]+)\//.exec(relPath);
+      if (slugMatch?.[1] !== undefined && prunedSet.has(slugMatch[1])) continue;
+      out[relPath] = hash;
+    }
+    return out;
+  };
+
+  const nextImplHashes = filterPrunedPaths({
+    ...(existing?.managedImplHashes ?? {}),
+    ...(options.nextImplHashes ?? {}),
+  });
+  const nextScaffoldHashes = filterPrunedPaths({
+    ...(existing?.managedScaffoldHashes ?? {}),
+    ...(options.nextScaffoldHashes ?? {}),
+  });
+
   return {
     schemaVersion: "1",
     mode: nextMode,
@@ -409,6 +508,15 @@ export function mergeSourceManifest(
     ...(nextLibrary !== undefined ? { library: nextLibrary } : {}),
     ...(Object.keys(nextManagedTokenRefs).length > 0
       ? { managedTokenRefs: nextManagedTokenRefs }
+      : {}),
+    ...(Object.keys(nextStorybookSlugs).length > 0
+      ? { storybookSlugs: nextStorybookSlugs }
+      : {}),
+    ...(Object.keys(nextImplHashes).length > 0
+      ? { managedImplHashes: nextImplHashes }
+      : {}),
+    ...(Object.keys(nextScaffoldHashes).length > 0
+      ? { managedScaffoldHashes: nextScaffoldHashes }
       : {}),
   };
 }
@@ -520,7 +628,7 @@ function buildComponentSpec(
 function buildDefaultGuidelines(component: IRComponent): Record<string, unknown> {
   const statement =
     component.exportName !== undefined && component.importPath !== undefined
-      ? `Import ${component.exportName} from ${component.importPath} instead of duplicating its markup.`
+      ? `Import ${component.exportName} from ${component.importPath} (see design-system/source.yaml for the active library binding) instead of duplicating its markup.`
       : `Use ${component.title} consistently with the onboarded design system tokens and anatomy.`;
 
   return {
@@ -543,7 +651,10 @@ function buildDefaultDescription(component: IRComponent): string {
   if (component.description !== undefined) {
     lines.push(component.description, "");
   } else if (component.exportName !== undefined && component.importPath !== undefined) {
-    lines.push(`Connected component exported as \`${component.exportName}\` from \`${component.importPath}\`.`, "");
+    lines.push(
+      `Connected component exported as \`${component.exportName}\` from \`${component.importPath}\` (active binding tracked in \`design-system/source.yaml\`).`,
+      "",
+    );
   } else {
     lines.push(`Onboarded component contract for ${component.title}.`, "");
   }
@@ -642,7 +753,7 @@ export function planDesignSystemEmit(
     writes.set(relPath, nextContent);
   };
 
-  // 1. Identify incoming & orphan slugs first so source.yaml can prune stale managedTokenRefs
+  // 1. Identify incoming & orphan slugs first so source.yaml can prune stale metadata
   const incomingSlugs = new Set(ir.components.map((c) => c.slug));
   const existingSlugs = listExistingComponentSlugs(root);
   const prunedSlugs: string[] = [];
@@ -654,12 +765,11 @@ export function planDesignSystemEmit(
     }
   }
 
-  // 2. design-system/source.yaml
   const existingSource = loadDesignSystemSource(root);
-  const nextSource = mergeSourceManifest(existingSource, ir, { prunedSlugs });
-  recordWrite(SOURCE_MANIFEST_PATH, stringify(nextSource));
+  const nextImplHashes: Record<string, string> = {};
+  const nextScaffoldHashes: Record<string, string> = {};
 
-  // 3. tokens.css
+  // 2. tokens.css
   const tokensPath = path.join(root, "tokens.css");
   const existingTokens = existsSync(tokensPath) ? readFileSync(tokensPath, "utf8") : "";
   const nextTokens = mergeTokensCss(existingTokens, ir);
@@ -667,16 +777,26 @@ export function planDesignSystemEmit(
   if (tokensAssetError !== null) {
     throw new Error(`Refusing to stage tokens.css: ${tokensAssetError}`);
   }
+  if (Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0) {
+    const mergedRootMap = extractRootTokenMap(nextTokens);
+    // Include any non-root defined tokens (if any) in fallback check
+    for (const defined of extractDefinedTokens(nextTokens)) {
+      if (!mergedRootMap.has(defined)) {
+        mergedRootMap.set(defined, "");
+      }
+    }
+    validateTokenReferenceGraph(mergedRootMap, ir.modes ?? {});
+  }
   recordWrite("tokens.css", nextTokens);
 
-  // 4. DESIGN.md
+  // 3. DESIGN.md
   const designMdPath = path.join(root, "DESIGN.md");
   const existingDesignMd = existsSync(designMdPath) ? readFileSync(designMdPath, "utf8") : "# Design system\n";
   const mergedDesign = mergeDesignMd(existingDesignMd, ir);
   conflicts.push(...mergedDesign.conflicts);
   recordWrite("DESIGN.md", mergedDesign.content);
 
-  // 5. Component bundles
+  // 4. Component bundles
   for (const component of ir.components) {
     const base = `design-system/components/${component.slug}`;
     const specRel = `${base}/spec.yaml`;
@@ -695,17 +815,41 @@ export function planDesignSystemEmit(
     );
 
     const guidelinesRel = `${base}/guidelines.yaml`;
-    if (existsSync(path.join(root, guidelinesRel))) {
-      preserves.push(guidelinesRel);
+    const guidelinesAbs = path.join(root, guidelinesRel);
+    const nextGuidelines = stringify(buildDefaultGuidelines(component));
+    if (existsSync(guidelinesAbs)) {
+      const existingGuidelines = readFileSync(guidelinesAbs, "utf8");
+      const lastManagedHash = existingSource?.managedScaffoldHashes?.[guidelinesRel];
+      if (lastManagedHash !== undefined && sha256Hex(existingGuidelines) === lastManagedHash) {
+        recordWrite(guidelinesRel, nextGuidelines);
+        nextScaffoldHashes[guidelinesRel] = sha256Hex(nextGuidelines);
+      } else {
+        preserves.push(guidelinesRel);
+      }
     } else {
-      recordWrite(guidelinesRel, stringify(buildDefaultGuidelines(component)));
+      recordWrite(guidelinesRel, nextGuidelines);
+      nextScaffoldHashes[guidelinesRel] = sha256Hex(nextGuidelines);
     }
 
     const descRel = `${base}/description.md`;
-    if (existsSync(path.join(root, descRel))) {
-      preserves.push(descRel);
+    const descAbs = path.join(root, descRel);
+    const nextDescription = buildDefaultDescription(component);
+    const descAssetError = validateAssetUrls(nextDescription);
+    if (descAssetError !== null) {
+      throw new Error(`Refusing to stage ${descRel}: ${descAssetError}`);
+    }
+    if (existsSync(descAbs)) {
+      const existingDesc = readFileSync(descAbs, "utf8");
+      const lastManagedHash = existingSource?.managedScaffoldHashes?.[descRel];
+      if (lastManagedHash !== undefined && sha256Hex(existingDesc) === lastManagedHash) {
+        recordWrite(descRel, nextDescription);
+        nextScaffoldHashes[descRel] = sha256Hex(nextDescription);
+      } else {
+        preserves.push(descRel);
+      }
     } else {
-      recordWrite(descRel, buildDefaultDescription(component));
+      recordWrite(descRel, nextDescription);
+      nextScaffoldHashes[descRel] = sha256Hex(nextDescription);
     }
 
     if (ir.mode === "connected") {
@@ -714,7 +858,11 @@ export function planDesignSystemEmit(
         const staleAbs = path.join(root, staleRel);
         if (existsSync(staleAbs)) {
           const existingImpl = readFileSync(staleAbs, "utf8");
-          if (!isUnmodifiedSkeletonImpl(staleRel, existingImpl)) {
+          const lastManagedImplHash = existingSource?.managedImplHashes?.[staleRel];
+          const isManagedUnchanged =
+            isUnmodifiedSkeletonImpl(staleRel, existingImpl) ||
+            (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
+          if (!isManagedUnchanged) {
             throw new Error(
               `Refusing to delete custom implementation file "${staleRel}" during connected import of "${component.slug}". Remove or rename the custom implementation first.`,
             );
@@ -724,22 +872,45 @@ export function planDesignSystemEmit(
         }
       }
     } else {
-      if (component.html !== undefined) {
-        const htmlAssetError = validateAssetUrls(component.html);
-        if (htmlAssetError !== null) {
-          throw new Error(`Refusing to stage ${base}/component.html: ${htmlAssetError}`);
+      for (const [fileName, rawBody] of [
+        ["component.html", component.html],
+        ["component.css", component.css],
+      ] as const) {
+        if (rawBody === undefined) continue;
+        const implRel = `${base}/${fileName}`;
+        const implAssetError = validateAssetUrls(rawBody);
+        if (implAssetError !== null) {
+          throw new Error(`Refusing to stage ${implRel}: ${implAssetError}`);
         }
-        recordWrite(`${base}/component.html`, `${component.html.trimEnd()}\n`);
-      }
-      if (component.css !== undefined) {
-        const cssAssetError = validateAssetUrls(component.css);
-        if (cssAssetError !== null) {
-          throw new Error(`Refusing to stage ${base}/component.css: ${cssAssetError}`);
+        const nextImpl = `${rawBody.trimEnd()}\n`;
+        const implAbs = path.join(root, implRel);
+        if (existsSync(implAbs)) {
+          const existingImpl = readFileSync(implAbs, "utf8");
+          if (existingImpl !== nextImpl) {
+            const lastManagedImplHash = existingSource?.managedImplHashes?.[implRel];
+            const isSafeToOverwrite =
+              isUnmodifiedSkeletonImpl(implRel, existingImpl) ||
+              (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
+            if (!isSafeToOverwrite) {
+              throw new Error(
+                `Refusing to overwrite locally modified "${implRel}" during re-import of "${component.slug}". Revert or remove local edits first.`,
+              );
+            }
+          }
         }
-        recordWrite(`${base}/component.css`, `${component.css.trimEnd()}\n`);
+        recordWrite(implRel, nextImpl);
+        nextImplHashes[implRel] = sha256Hex(nextImpl);
       }
     }
   }
+
+  // 5. design-system/source.yaml (written after component loop so hashes are recorded)
+  const nextSource = mergeSourceManifest(existingSource, ir, {
+    prunedSlugs,
+    nextImplHashes,
+    nextScaffoldHashes,
+  });
+  recordWrite(SOURCE_MANIFEST_PATH, stringify(nextSource));
 
   // 5. Orphan handling (only prune when incoming IR carries a components concern)
   if (ir.components.length === 0) {

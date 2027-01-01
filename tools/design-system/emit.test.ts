@@ -290,4 +290,89 @@ describe("design system staged atomic emitter", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("reconciles shipped DESIGN.md guardrail, preserves existing type families, protects locally edited HTML/CSS, refreshes unchanged library scaffolds, and allows password component tokenRefs", () => {
+    const dir = copyRepo("ds-emit-r5-");
+    try {
+      // 1. First font + #ffffff import reconciles shipped DESIGN.md rule and preserves Newsreader & Public Sans
+      const firstImport = applyDesignSystemEmit(dir, {
+        schemaVersion: "1",
+        mode: "imported",
+        source: { tokens: { kind: "figma", ref: "tokens.json" } },
+        tokens: { "--brand-surface": "#ffffff", "--brand-ink": "#1a2428" },
+        typeFamilies: ["IBM Plex Sans"],
+        components: [
+          {
+            slug: "password",
+            title: "Password",
+            tokenRefs: { backgroundColor: { token: "--brand-ink", type: "color" } },
+            html: `<input class="pw" type="password" />`,
+            css: `.pw { color: var(--brand-ink); }`,
+          },
+        ],
+      });
+      expect(firstImport.findings).toEqual([]);
+      expect(firstImport.applied).toBe(true);
+
+      const designMd = readFileSync(path.join(dir, "DESIGN.md"), "utf8");
+      expect(designMd).toContain("- Public Sans");
+      expect(designMd).toContain("- IBM Plex Sans");
+      expect(designMd).not.toMatch(/Never use pure `#000000` or `#ffffff`/);
+
+      // 2. Locally edited component.html must not be silently overwritten on re-import
+      writeFileSync(
+        path.join(dir, "design-system/components/password/component.html"),
+        `<input class="pw pw--custom" type="password" />\n`,
+      );
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          schemaVersion: "1",
+          mode: "imported",
+          source: { tokens: { kind: "figma", ref: "tokens.json" } },
+          tokens: { "--brand-ink": "#1a2428" },
+          typeFamilies: [],
+          components: [
+            {
+              slug: "password",
+              title: "Password",
+              html: `<input class="pw pw--v2" type="password" />`,
+            },
+          ],
+        }),
+      ).toThrow(/Refusing to overwrite locally modified/);
+
+      // 3. Switching connected libraries refreshes unchanged scaffolds
+      const firstLib = applyDesignSystemEmit(dir, {
+        ...sampleConnectedIR,
+        tokens: { ...sampleConnectedIR.tokens, "--brand-ink": "#1a2428" },
+        components: [{ slug: "tag", title: "Tag", importPath: "@acme/ui", exportName: "Tag" }],
+      });
+      expect(firstLib.findings).toEqual([]);
+      expect(firstLib.applied).toBe(true);
+      expect(readFileSync(path.join(dir, "design-system/components/tag/description.md"), "utf8")).toContain(
+        "@acme/ui",
+      );
+
+      const secondLib = applyDesignSystemEmit(dir, {
+        ...sampleConnectedIR,
+        tokens: { ...sampleConnectedIR.tokens, "--brand-ink": "#1a2428" },
+        source: {
+          ...sampleConnectedIR.source,
+          library: {
+            package: "@next/ui",
+            framework: "react",
+            components: { tag: { importPath: "@next/ui", exportName: "Tag" } },
+          },
+        },
+        components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }],
+      });
+      expect(secondLib.findings).toEqual([]);
+      expect(secondLib.applied).toBe(true);
+      expect(readFileSync(path.join(dir, "design-system/components/tag/description.md"), "utf8")).toContain(
+        "@next/ui",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

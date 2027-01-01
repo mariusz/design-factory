@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
+import { NPM_PACKAGE_NAME_PATTERN } from "../source.ts";
 import { extractRootTokenMap, normalizeTokenEntries } from "../tokens.ts";
 import { parseFigmaPayloadToIR } from "./figma.ts";
 
@@ -102,12 +103,18 @@ function extractConditionalExportFile(
 function discoverStylesheetEntry(
   pkgDir: string,
   pkg: PackageJsonShape,
-): { readonly filePath: string; readonly publicSubpath: string; readonly pkgRelPath: string } | undefined {
+  isNpmPackage: boolean,
+): {
+  readonly filePath: string;
+  readonly publicSubpath?: string;
+  readonly pkgRelPath: string;
+} | undefined {
   const realPkg = realpathSync(pkgDir);
   const toPkgRel = (resolved: string) => path.relative(realPkg, resolved).split(path.sep).join("/");
+  const hasExportMap = pkg.exports !== null && pkg.exports !== undefined;
 
   // Prefer public exports CSS subpaths (string or conditional object) over internal pkg.style paths
-  if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
+  if (hasExportMap && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
       if (subpath.startsWith("./") && subpath.endsWith(".css")) {
         const resolved = extractConditionalExportFile(pkgDir, target, (f) => f.endsWith(".css"));
@@ -122,11 +129,20 @@ function discoverStylesheetEntry(
     }
   }
 
+  // When an npm package defines an exports map without a public CSS export,
+  // we may still read pkg.style / fallback CSS on disk for tokens, but must NOT
+  // publish an unexported internal path as a public package stylesheet import.
+  const canPublishDirectPath = !isNpmPackage || !hasExportMap;
+
   if (typeof pkg.style === "string") {
     const resolved = resolveContainedPackageFile(pkgDir, pkg.style);
     if (resolved !== undefined) {
       const pkgRelPath = toPkgRel(resolved);
-      return { filePath: resolved, publicSubpath: pkgRelPath, pkgRelPath };
+      return {
+        filePath: resolved,
+        ...(canPublishDirectPath ? { publicSubpath: pkgRelPath } : {}),
+        pkgRelPath,
+      };
     }
   }
 
@@ -134,7 +150,11 @@ function discoverStylesheetEntry(
     const resolved = resolveContainedPackageFile(pkgDir, fallback);
     if (resolved !== undefined) {
       const pkgRelPath = toPkgRel(resolved);
-      return { filePath: resolved, publicSubpath: fallback, pkgRelPath };
+      return {
+        filePath: resolved,
+        ...(canPublishDirectPath ? { publicSubpath: fallback } : {}),
+        pkgRelPath,
+      };
     }
   }
 
@@ -314,6 +334,28 @@ function isPascalCaseComponentSymbol(symbol: string): boolean {
   return true;
 }
 
+function classifyDtsDeclarations(text: string): {
+  readonly valueNames: Set<string>;
+  readonly typeOnlyNames: Set<string>;
+} {
+  const valueNames = new Set<string>();
+  const typeOnlyNames = new Set<string>();
+
+  for (const match of text.matchAll(
+    /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:const|function|class|var|let|enum)\s+([A-Z][A-Za-z0-9]*)\b/g,
+  )) {
+    if (match[1] !== undefined) valueNames.add(match[1]);
+  }
+  for (const match of text.matchAll(
+    /(?:^|\n)\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Z][A-Za-z0-9]*)\b/g,
+  )) {
+    if (match[1] !== undefined && !valueNames.has(match[1])) {
+      typeOnlyNames.add(match[1]);
+    }
+  }
+  return { valueNames, typeOnlyNames };
+}
+
 function scanDtsFile(
   filePath: string,
   pkgDir: string,
@@ -325,6 +367,7 @@ function scanDtsFile(
   visited.add(filePath);
 
   const text = readFileSync(filePath, "utf8");
+  const { valueNames, typeOnlyNames } = classifyDtsDeclarations(text);
 
   // Direct value exports: export declare const/function/class Button
   for (const match of text.matchAll(
@@ -336,20 +379,41 @@ function scanDtsFile(
     }
   }
 
-  // Named value re-exports: export { Button, Card as PanelCard } from "./..." (excluding `export type { ... }`)
+  // Named value re-exports: export { Button, Card as PanelCard } from "./..." (excluding `export type { ... }` and local type-only declarations)
   for (const match of text.matchAll(
     /\bexport\s+(?!type\b)\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
   )) {
     const body = match[1];
+    const fromSpecifier = match[2];
     if (body === undefined) continue;
+
+    let targetDeclInfo: { readonly valueNames: Set<string>; readonly typeOnlyNames: Set<string> } | undefined;
+    if (fromSpecifier !== undefined) {
+      const resolvedTarget = resolveRelativeDts(filePath, fromSpecifier, pkgDir);
+      if (resolvedTarget !== undefined) {
+        targetDeclInfo = classifyDtsDeclarations(readFileSync(resolvedTarget, "utf8"));
+      }
+    }
+
     for (const part of body.split(",")) {
       const cleaned = part.trim();
       if (cleaned.length === 0 || cleaned.startsWith("type ")) continue;
       const aliasParts = cleaned.split(/\s+as\s+/);
+      const localName = (aliasParts[0] ?? "").trim();
       const exported = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
-      if (isPascalCaseComponentSymbol(exported)) {
-        symbols.add(exported);
+      if (!isPascalCaseComponentSymbol(exported)) continue;
+
+      if (fromSpecifier === undefined) {
+        if (typeOnlyNames.has(localName) && !valueNames.has(localName)) continue;
+      } else if (
+        targetDeclInfo !== undefined &&
+        targetDeclInfo.typeOnlyNames.has(localName) &&
+        !targetDeclInfo.valueNames.has(localName)
+      ) {
+        continue;
       }
+
+      symbols.add(exported);
     }
   }
 
@@ -405,7 +469,11 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   let libraryRepoPath: string | undefined;
 
   if (options.packageName !== undefined) {
-    if (options.packageName.includes("..")) {
+    if (
+      options.packageName === "." ||
+      options.packageName.includes("..") ||
+      !NPM_PACKAGE_NAME_PATTERN.test(options.packageName)
+    ) {
       throw new Error(`Invalid package name: ${options.packageName}`);
     }
     const candidate = path.join(options.root, "node_modules", ...options.packageName.split("/"));
@@ -432,26 +500,28 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       : {};
 
   const framework = detectFramework(pkg);
-  const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg);
+  const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg, libraryPackage !== undefined);
 
   let tokens: Record<string, string> = {};
   let modes: Record<string, Record<string, string>> | undefined;
   let typeFamilies: string[] = [];
-  let stylesheetRef: string | undefined;
+
+  // Resolve package stylesheet independently of explicit --tokens override so component styles are never dropped
+  const stylesheetRef: string | undefined =
+    discoveredStylesheet !== undefined
+      ? libraryPackage !== undefined
+        ? discoveredStylesheet.publicSubpath !== undefined
+          ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
+          : undefined
+        : `${libraryRepoPath}/${discoveredStylesheet.pkgRelPath}`
+      : undefined;
 
   if (!options.componentsOnly) {
     let tokenFilePath: string | undefined;
     if (options.tokensPath !== undefined) {
       tokenFilePath = assertContainedPath(options.root, options.tokensPath, "--tokens");
-      if (tokenFilePath.endsWith(".css")) {
-        stylesheetRef = options.tokensPath.replace(/^\.\//, "");
-      }
     } else if (discoveredStylesheet !== undefined) {
       tokenFilePath = discoveredStylesheet.filePath;
-      stylesheetRef =
-        libraryPackage !== undefined
-          ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
-          : `${libraryRepoPath}/${discoveredStylesheet.pkgRelPath}`;
     }
 
     if (tokenFilePath !== undefined) {
@@ -473,11 +543,6 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         typeFamilies = extractFamiliesFromTokens(tokens);
       }
     }
-  } else if (discoveredStylesheet !== undefined) {
-    stylesheetRef =
-      libraryPackage !== undefined
-        ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
-        : `${libraryRepoPath}/${discoveredStylesheet.pkgRelPath}`;
   }
 
   const discovery = discoverTypeEntries(pkgDir, pkg);

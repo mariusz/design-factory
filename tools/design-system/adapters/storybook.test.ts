@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -144,5 +144,51 @@ describe("Storybook design system adapter", () => {
         fetchImpl: mockNetworkError,
       }),
     ).rejects.toThrow(/^Network error fetching Storybook manifest from https:\/\/storybook\.example\.com\/ui\./);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://metadata.google.internal./ui",
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/private or reserved/);
+  });
+
+  it("persists title-to-slug mappings so adding a colliding leaf title does not rename existing components", async () => {
+    const dir = copyRepo("ds-sb-slugs-");
+    try {
+      const sbDir = path.join(dir, "sb-out");
+      mkdirSync(sbDir, { recursive: true });
+      writeFileSync(
+        path.join(sbDir, "index.json"),
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "actions-chip--default": { id: "actions-chip--default", name: "Default", title: "Actions/Chip", type: "story" },
+          },
+        }),
+      );
+
+      const firstIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      expect(firstIr.components.map((c) => c.slug)).toEqual(["chip"]);
+      const firstApply = applyDesignSystemEmit(dir, firstIr);
+      expect(firstApply.applied).toBe(true);
+
+      // Now add Filters/Chip: Actions/Chip must stay "chip" and Filters/Chip becomes "filters-chip"
+      writeFileSync(
+        path.join(sbDir, "index.json"),
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "actions-chip--default": { id: "actions-chip--default", name: "Default", title: "Actions/Chip", type: "story" },
+            "filters-chip--default": { id: "filters-chip--default", name: "Default", title: "Filters/Chip", type: "story" },
+          },
+        }),
+      );
+
+      const secondIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      expect(secondIr.components.map((c) => c.slug)).toEqual(["chip", "filters-chip"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

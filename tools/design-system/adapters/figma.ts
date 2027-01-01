@@ -102,7 +102,32 @@ function dtcgPathToTokenName(rawPath: string): string {
   return normalizeTokenName(segments.join("."));
 }
 
-function formatDtcgValue(value: unknown, tokenType?: string): string {
+function formatDtcgShadow(value: unknown, tokenPath: string): string {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: ${typeof value})`);
+  }
+  const rec = value as Record<string, unknown>;
+  if (rec.offsetX === undefined || rec.offsetY === undefined || rec.blur === undefined || rec.color === undefined) {
+    throw new Error(`Incomplete DTCG shadow object at "${tokenPath}"`);
+  }
+  const offsetX = formatDtcgValue(rec.offsetX, "dimension", `${tokenPath}.offsetX`);
+  const offsetY = formatDtcgValue(rec.offsetY, "dimension", `${tokenPath}.offsetY`);
+  const blur = formatDtcgValue(rec.blur, "dimension", `${tokenPath}.blur`);
+  const spread =
+    rec.spread !== undefined ? formatDtcgValue(rec.spread, "dimension", `${tokenPath}.spread`) : undefined;
+  const color = formatDtcgValue(rec.color, "color", `${tokenPath}.color`);
+  const parts = [
+    ...(rec.inset === true ? ["inset"] : []),
+    offsetX,
+    offsetY,
+    blur,
+    ...(spread !== undefined ? [spread] : []),
+    color,
+  ];
+  return parts.join(" ");
+}
+
+function formatDtcgValue(value: unknown, tokenType?: string, tokenPath = "<token>"): string {
   if (typeof value === "string") {
     const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
     if (aliasMatch?.[1] !== undefined) {
@@ -116,11 +141,39 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => (typeof item === "string" && item.includes(" ") ? `"${item}"` : String(item))).join(", ");
+    if (tokenType === "cubicBezier") {
+      if (value.length !== 4 || !value.every((n) => typeof n === "number" && Number.isFinite(n))) {
+        throw new Error(`Unsupported DTCG cubicBezier value at "${tokenPath}"`);
+      }
+      return `cubic-bezier(${value.join(", ")})`;
+    }
+    if (tokenType === "shadow") {
+      if (value.length === 0) {
+        throw new Error(`Unsupported empty DTCG shadow array at "${tokenPath}"`);
+      }
+      return value.map((item, idx) => formatDtcgShadow(item, `${tokenPath}[${idx}]`)).join(", ");
+    }
+    if (tokenType === "fontFamily" || value.every((item) => typeof item === "string")) {
+      if (!value.every((item) => typeof item === "string")) {
+        throw new Error(`Unsupported DTCG fontFamily array at "${tokenPath}"`);
+      }
+      return value
+        .map((item) => (item.includes(" ") ? `"${item}"` : item))
+        .join(", ");
+    }
+    throw new Error(
+      `Unsupported DTCG array value at "${tokenPath}" (type: ${tokenType ?? "array"})`,
+    );
   }
 
   if (value !== null && typeof value === "object") {
     const record = value as Record<string, unknown>;
+    if (
+      tokenType === "shadow" ||
+      ("offsetX" in record && "offsetY" in record && "blur" in record && "color" in record)
+    ) {
+      return formatDtcgShadow(record, tokenPath);
+    }
     if (typeof record.value === "number" && typeof record.unit === "string") {
       return `${record.value}${record.unit}`;
     }
@@ -156,7 +209,7 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
         if (alpha >= 0.999 && typeof record.hex === "string") {
           return record.hex;
         }
-        throw new Error(`Unsupported DTCG colorSpace "${colorSpace}"`);
+        throw new Error(`Unsupported DTCG colorSpace "${colorSpace}" at "${tokenPath}"`);
       }
     }
     if (typeof record.hex === "string") {
@@ -164,7 +217,9 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
     }
   }
 
-  throw new Error(`Unsupported DTCG token $value: ${JSON.stringify(value)}`);
+  throw new Error(
+    `Unsupported DTCG token $value at "${tokenPath}" (type: ${tokenType ?? typeof value})`,
+  );
 }
 
 function collectDtcgTokens(
@@ -185,7 +240,7 @@ function collectDtcgTokens(
       throw new Error(`DTCG token count exceeds maximum supported limit (${MAX_DTCG_TOKENS})`);
     }
     const rawName = prefix.join(".");
-    const formatted = formatDtcgValue(node.$value, groupType);
+    const formatted = formatDtcgValue(node.$value, groupType, rawName);
     entries.push({ rawName, value: formatted });
 
     if (groupType === "fontFamily" || FONT_KEY_HINT.test(rawName)) {
@@ -314,7 +369,58 @@ function formatFigmaVariableValue(
     return rawValue ? "1" : "0";
   }
 
-  throw new Error(`Unsupported Figma variable value: ${JSON.stringify(rawValue)}`);
+  throw new Error(
+    `Unsupported Figma variable value for "${variableName}" (type: ${resolvedType ?? typeof rawValue})`,
+  );
+}
+
+function validateNormalizedAliasGraph(
+  tokens: Readonly<Record<string, string>>,
+  label: string,
+  allowExternalBase?: Readonly<Record<string, string>>,
+): void {
+  const combined: Record<string, string> = { ...(allowExternalBase ?? {}), ...tokens };
+
+  const extractRefs = (val: string): string[] => {
+    const refs: string[] = [];
+    for (const match of val.matchAll(/var\(\s*(--[a-z][\w-]*)\s*(,|\))/g)) {
+      if (match[1] !== undefined && match[2] === ")") {
+        refs.push(match[1]);
+      }
+    }
+    return refs;
+  };
+
+  for (const [name, value] of Object.entries(tokens)) {
+    for (const ref of extractRefs(value)) {
+      if (!(ref in combined)) {
+        throw new Error(`Unresolved ${label} alias ${ref} referenced by ${name}`);
+      }
+    }
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const dfs = (node: string, stack: string[]) => {
+    if (visited.has(node)) return;
+    if (visiting.has(node)) {
+      const start = stack.indexOf(node);
+      throw new Error(`Cyclic ${label} alias detected: ${[...stack.slice(start), node].join(" -> ")}`);
+    }
+    visiting.add(node);
+    const val = combined[node];
+    if (val !== undefined) {
+      for (const ref of extractRefs(val)) {
+        if (ref in combined) dfs(ref, [...stack, node]);
+      }
+    }
+    visiting.delete(node);
+    visited.add(node);
+  };
+
+  for (const key of Object.keys(tokens)) {
+    dfs(key, []);
+  }
 }
 
 function normalizeModeSlug(name: string): string {
@@ -480,6 +586,7 @@ export function parseFigmaPayloadToIR(
     if (normalizedDefault.errors.length > 0) {
       throw new Error(`Figma token normalization failed: ${normalizedDefault.errors.join("; ")}`);
     }
+    validateNormalizedAliasGraph(normalizedDefault.tokens, "Figma default mode");
 
     const modes: Record<string, Record<string, string>> = {};
     for (const [modeSlug, entries] of secondaryModeEntries) {
@@ -490,6 +597,11 @@ export function parseFigmaPayloadToIR(
         );
       }
       if (Object.keys(normalizedMode.tokens).length > 0) {
+        validateNormalizedAliasGraph(
+          normalizedMode.tokens,
+          `Figma mode "${modeSlug}"`,
+          normalizedDefault.tokens,
+        );
         modes[modeSlug] = normalizedMode.tokens;
       }
     }
@@ -529,6 +641,7 @@ export function parseFigmaPayloadToIR(
     if (normalized.errors.length > 0) {
       throw new Error(`DTCG token normalization failed: ${normalized.errors.join("; ")}`);
     }
+    validateNormalizedAliasGraph(normalized.tokens, "DTCG");
 
     return parseDesignSystemIR({
       schemaVersion: "1",

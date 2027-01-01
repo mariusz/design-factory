@@ -43,4 +43,6 @@
   --radius-pill: 999px;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
+  --bar-label-width: 3.5rem;
+  --bar-value-width: 4.5rem;
 }

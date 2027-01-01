@@ -167,5 +167,18 @@ describe("frame lint", () => {
       sources: customSources,
     });
     expect(findings.map((f) => f.message).join("\n")).toMatch(/--surface/);
+
+    // Allowed "Inter Tight" must not be flagged by the "Inter" unslop needle
+    const interTightSources = {
+      ...sources,
+      allowedFamilies: new Set(["inter tight", "sans-serif"]),
+    };
+    expect(
+      frameLintFindings({
+        html: `<style>body { font-family: "Inter Tight", sans-serif; }</style><p>Ready.</p>`,
+        inspect: { design: { fonts: ["Inter Tight, sans-serif"] } },
+        sources: interTightSources,
+      }),
+    ).toEqual([]);
   });
 });

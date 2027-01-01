@@ -29,6 +29,13 @@ const safeMarkdownTextSchema = z
         message: "text must not contain HTML comment delimiters (<!-- or -->)",
       });
     }
+    const assetError = validateAssetUrls(value);
+    if (assetError !== null) {
+      ctx.addIssue({
+        code: "custom",
+        message: `text contains disallowed ${assetError}`,
+      });
+    }
   });
 
 const safeSingleLineMarkdownSchema = safeMarkdownTextSchema.superRefine((value, ctx) => {
@@ -147,6 +154,9 @@ const sourceBlockSchema = z
     tokens: sourceProvenanceSchema.optional(),
     components: sourceProvenanceSchema.optional(),
     library: libraryBindingSchema.optional(),
+    storybookSlugs: z
+      .record(z.string().trim().min(1), z.string().regex(COMPONENT_SLUG_PATTERN))
+      .optional(),
   })
   .strict();
 

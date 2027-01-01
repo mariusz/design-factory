@@ -7,7 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
-import { sanitizeProvenanceUrl } from "../source.ts";
+import { loadDesignSystemSource, sanitizeProvenanceUrl } from "../source.ts";
 import { extractRootTokenMap, normalizeTokenEntries } from "../tokens.ts";
 import { parseFigmaPayloadToIR } from "./figma.ts";
 
@@ -53,7 +53,7 @@ function decodeIpv4MappedIpv6(ipv6: string): string | null {
 }
 
 function isPrivateOrReservedHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (lower === "metadata.google.internal") return true;
 
   const ipVersion = isIP(lower);
@@ -138,7 +138,7 @@ function fetchBoundedJsonWithPinnedLookup(
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
-          res.resume();
+          res.destroy();
           reject(new Error(`Refusing redirect (HTTP ${status}) when fetching Storybook manifest`));
           return;
         }
@@ -498,7 +498,12 @@ export async function loadStorybookDesignSystem(
           );
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (message.includes("private or loopback") || message.includes("Refusing redirect")) {
+          if (
+            error instanceof SyntaxError ||
+            message.includes("private or loopback") ||
+            message.includes("Refusing redirect") ||
+            message.includes("exceeds maximum allowed size")
+          ) {
             throw error;
           }
           throw new Error(
@@ -556,15 +561,38 @@ export async function loadStorybookDesignSystem(
     });
   }
 
-  // Use clean leafSlug when unique, and disambiguate with fullSlug when leaf names collide
+  // Preserve previously assigned title -> slug mappings so adding a new colliding
+  // leaf title (e.g. Filters/Chip) never renames an existing component (e.g. Actions/Chip -> chip).
+  const existingSource = options.root !== undefined ? loadDesignSystemSource(options.root) : null;
+  const priorSlugs = existingSource?.storybookSlugs ?? {};
+  const assignedSlugs = new Map<string, string>();
+  const claimedSlugs = new Set<string>();
+
+  for (const [fullKey] of groupedByFullTitle) {
+    const prior = priorSlugs[fullKey];
+    if (prior !== undefined && !claimedSlugs.has(prior)) {
+      assignedSlugs.set(fullKey, prior);
+      claimedSlugs.add(prior);
+    }
+  }
+
   const leafCounts = new Map<string, number>();
-  for (const data of groupedByFullTitle.values()) {
+  for (const [fullKey, data] of groupedByFullTitle) {
+    if (assignedSlugs.has(fullKey)) continue;
     leafCounts.set(data.leafSlug, (leafCounts.get(data.leafSlug) ?? 0) + 1);
   }
 
-  const components: IRComponent[] = [...groupedByFullTitle.values()]
-    .map((data) => {
-      const slug = (leafCounts.get(data.leafSlug) ?? 0) > 1 ? data.fullSlug : data.leafSlug;
+  const storybookSlugs: Record<string, string> = {};
+  const components: IRComponent[] = [...groupedByFullTitle.entries()]
+    .map(([fullKey, data]) => {
+      let slug = assignedSlugs.get(fullKey);
+      if (slug === undefined) {
+        const canUseLeaf =
+          (leafCounts.get(data.leafSlug) ?? 0) === 1 && !claimedSlugs.has(data.leafSlug);
+        slug = canUseLeaf ? data.leafSlug : data.fullSlug;
+        claimedSlugs.add(slug);
+      }
+      storybookSlugs[fullKey] = slug;
       return {
         slug,
         title: data.title,
@@ -608,6 +636,7 @@ export async function loadStorybookDesignSystem(
     source: {
       ...(tokensRef !== undefined ? { tokens: { kind: "storybook", ref: tokensRef } } : {}),
       ...(components.length > 0 ? { components: { kind: "storybook", ref: componentRef } } : {}),
+      ...(Object.keys(storybookSlugs).length > 0 ? { storybookSlugs } : {}),
     },
     tokens,
     ...(modes !== undefined ? { modes } : {}),

@@ -285,6 +285,21 @@ export function frameLintFindings(input: {
       continue;
     }
 
+    if (needle.toLowerCase() === "inter") {
+      const allFamilies = [
+        ...extractFontFamilies(input.html),
+        ...(inspect.design.fonts ?? []),
+      ].flatMap((decl) =>
+        decl.split(",").map((part) => part.replace(/["']/g, "").trim().toLowerCase()),
+      );
+      if (allFamilies.includes("inter")) {
+        findings.push(
+          finding("unslop", "skills/unslop-ui/SKILL.md", `matched unslop needle ${needle}`),
+        );
+      }
+      continue;
+    }
+
     if (needlePattern(needle).test(text)) {
       findings.push(
         finding("unslop", "skills/unslop-ui/SKILL.md", `matched unslop needle ${needle}`),

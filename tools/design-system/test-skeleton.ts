@@ -50,6 +50,8 @@ const SKELETON_TOKENS_CSS = `:root {
   --radius-pill: 999px;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
+  --bar-label-width: 3.5rem;
+  --bar-value-width: 4.5rem;
 }
 `;
 
@@ -64,7 +66,7 @@ const SKELETON_DESIGN_MD = `# Design system
 
 ## Guardrails
 
-- Never use pure #000000 or #ffffff. Paint grounds with semantic tokens.
+- Never use pure \`#000000\` or \`#ffffff\`. Paint grounds with \`--surface\`, \`--surface-raised\`, and \`--surface-sunken\`.
 `;
 
 const SKELETON_README = `# Base design system

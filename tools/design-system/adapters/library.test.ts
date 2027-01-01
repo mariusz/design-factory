@@ -167,6 +167,49 @@ describe("Connected library design system adapter", () => {
       expect(localIr.source.library?.components?.card?.importPath).toBe("./ui/dist/index.js");
       expect(localIr.source.library?.components?.button?.importPath).toBe("./ui/dist/button.js");
       expect(localIr.source.tokens).toEqual({ kind: "local", ref: "custom-tokens.css" });
+
+      // 3. Rejects degenerate packageName "."
+      expect(() =>
+        loadConnectedLibraryDesignSystem({ root: dir, packageName: "." }),
+      ).toThrow(/Invalid package name/);
+
+      // 4. Excludes named interface exports, preserves package stylesheet with --tokens, and omits unexported pkg.style
+      const strictPkg = path.join(dir, "node_modules/@acme/strict");
+      mkdirSync(path.join(strictPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(strictPkg, "package.json"),
+        JSON.stringify({
+          name: "@acme/strict",
+          version: "1.0.0",
+          style: "./dist/private.css",
+          exports: {
+            ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
+          },
+        }),
+      );
+      writeFileSync(
+        path.join(strictPkg, "dist/index.d.ts"),
+        `interface ButtonSize { size: string; }\ndeclare const ActionButton: () => void;\nexport { ButtonSize, ActionButton };\n`,
+      );
+      writeFileSync(path.join(strictPkg, "dist/index.js"), "export const ActionButton = () => {};\n");
+      writeFileSync(path.join(strictPkg, "dist/private.css"), ":root { --strict-color: #111111; }\n");
+
+      const strictIr = loadConnectedLibraryDesignSystem({
+        root: dir,
+        packageName: "@acme/strict",
+      });
+      expect(strictIr.components.map((c) => c.exportName)).toEqual(["ActionButton"]);
+      expect(strictIr.source.library?.stylesheet).toBeUndefined();
+
+      // Passing --tokens preserves public package stylesheet binding
+      const subWithTokens = loadConnectedLibraryDesignSystem({
+        root: dir,
+        packageName: "@acme/subpaths",
+        tokensPath: "custom-tokens.css",
+        components: ["Button"],
+      });
+      expect(subWithTokens.source.library?.stylesheet).toBe("@acme/subpaths/styles.css");
+      expect(subWithTokens.source.tokens).toEqual({ kind: "local", ref: "custom-tokens.css" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

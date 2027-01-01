@@ -2,49 +2,94 @@ export const TOKEN_NAME_PATTERN = /^--[a-z][\w-]*$/;
 
 export const MODE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const ANY_CSS_CUSTOM_PROP_DEF = /(?<![\w-])(--[A-Za-z0-9_-]+)\s*:\s*([^;{}]+?)(?:\s*;|\s*(?=[}]|$))/g;
-
-const TOKEN_DEF_GLOBAL = /(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;{}]+?)(?:\s*;|\s*(?=[}]|$))/g;
-
 const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
 
 const SENSITIVE_QUERY_PARAM_PATTERN =
   /^(?:token|access[_-]?token|id[_-]?token|refresh[_-]?token|key|api[_-]?key|secret|client[_-]?secret|auth|authorization|password|passwd|pwd|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|jwt|bearer|credential|session|session[_-]?id|sas|private[_-]?key)$/i;
 
-const ASSET_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi;
+const ABSOLUTE_ASSET_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi;
+const RELATIVE_ASSET_REF_PATTERNS: readonly RegExp[] = [
+  /url\(\s*['"]?([^)'"\s]+)['"]?\s*\)/gi,
+  /\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi,
+  /\bsrcset\s*=\s*["']([^"']+)["']/gi,
+  /\]\(\s*<?([^)\s>]+)>?/gi,
+];
 
-export function validateAssetUrls(text: string): string | null {
-  for (const match of text.matchAll(ASSET_URL_PATTERN)) {
-    const rawUrl = match[0];
-    if (rawUrl === undefined) continue;
-    const cleaned = rawUrl.replace(/[;,]+$/, "");
+function decodeHtmlUrlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;|&#38;|&#x26;/gi, "&")
+    .replace(/&#61;|&#x3d;/gi, "=")
+    .replace(/&#63;|&#x3f;/gi, "?");
+}
 
-    if (/^https?:\/\/[^/\s"'<>)]*@/i.test(cleaned)) {
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function inspectAssetCandidate(rawCandidate: string): string | null {
+  const cleaned = decodeHtmlUrlEntities(rawCandidate.trim()).replace(/[;,]+$/, "");
+  if (cleaned.length === 0 || cleaned.startsWith("data:") || cleaned.startsWith("#")) {
+    return null;
+  }
+
+  if (/^https?:\/\/[^/\s"'<>)]*@/i.test(cleaned)) {
+    return "credential-bearing URL userinfo";
+  }
+
+  try {
+    const parsed = /^https?:\/\//i.test(cleaned)
+      ? new URL(cleaned)
+      : new URL(cleaned, "https://relative.invalid/");
+    if (parsed.username !== "" || parsed.password !== "") {
       return "credential-bearing URL userinfo";
     }
-
-    try {
-      const parsed = new URL(cleaned);
-      if (parsed.username !== "" || parsed.password !== "") {
-        return "credential-bearing URL userinfo";
+    for (const key of parsed.searchParams.keys()) {
+      if (SENSITIVE_QUERY_PARAM_PATTERN.test(key)) {
+        return `sensitive query parameter "${key}" in asset URL`;
       }
-      for (const key of parsed.searchParams.keys()) {
+    }
+  } catch {
+    const queryPart = cleaned.split("?")[1]?.split("#")[0];
+    if (queryPart !== undefined) {
+      for (const pair of queryPart.split("&")) {
+        const key = safeDecodeUriComponent(pair.split("=")[0] ?? "");
         if (SENSITIVE_QUERY_PARAM_PATTERN.test(key)) {
           return `sensitive query parameter "${key}" in asset URL`;
         }
       }
-    } catch {
-      const queryPart = cleaned.split("?")[1]?.split("#")[0];
-      if (queryPart !== undefined) {
-        for (const pair of queryPart.split("&")) {
-          const key = decodeURIComponent(pair.split("=")[0] ?? "");
-          if (SENSITIVE_QUERY_PARAM_PATTERN.test(key)) {
-            return `sensitive query parameter "${key}" in asset URL`;
-          }
-        }
+    }
+  }
+
+  return null;
+}
+
+export function validateAssetUrls(text: string): string | null {
+  for (const match of text.matchAll(ABSOLUTE_ASSET_URL_PATTERN)) {
+    const rawUrl = match[0];
+    if (rawUrl === undefined) continue;
+    const error = inspectAssetCandidate(rawUrl);
+    if (error !== null) return error;
+  }
+
+  for (const pattern of RELATIVE_ASSET_REF_PATTERNS) {
+    for (const match of text.matchAll(pattern)) {
+      const captured = match[1];
+      if (captured === undefined) continue;
+      // srcset may contain comma-separated "url descriptor" entries
+      const candidates = pattern.source.includes("srcset")
+        ? captured.split(",").map((entry) => entry.trim().split(/\s+/)[0] ?? "")
+        : [captured];
+      for (const candidate of candidates) {
+        const error = inspectAssetCandidate(candidate);
+        if (error !== null) return error;
       }
     }
   }
+
   return null;
 }
 
@@ -143,6 +188,54 @@ function collectTopLevelRootBodies(css: string, rootBodies: string[]): void {
   }
 }
 
+function splitCssDeclarations(body: string): string[] {
+  const declarations: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  let parenDepth = 0;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i] ?? "";
+    if (quote !== null) {
+      current += ch;
+      if (ch === "\\" && i + 1 < body.length) {
+        i += 1;
+        current += body[i] ?? "";
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      current += ch;
+      continue;
+    }
+    if (ch === ";" && parenDepth === 0) {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) declarations.push(trimmed);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail.length > 0) declarations.push(tail);
+  return declarations;
+}
+
 /**
  * Extracts CSS custom properties scoped to top-level `:root` blocks (including
  * unconditional `@layer` wrappers) so secondary theme blocks (`[data-theme="dark"]`,
@@ -159,15 +252,17 @@ export function extractRootTokenMap(
 
   const hasAnyBlock = clean.includes("{");
   const targets = rootBodies.length > 0 ? rootBodies : hasAnyBlock ? [] : [clean];
-  const matcher = options.includeAnyCase ? ANY_CSS_CUSTOM_PROP_DEF : TOKEN_DEF_GLOBAL;
+  const namePattern = options.includeAnyCase ? /^(--[A-Za-z0-9_-]+)$/ : TOKEN_NAME_PATTERN;
   const raw = new Map<string, string>();
 
   for (const target of targets) {
-    for (const match of target.matchAll(matcher)) {
-      const name = match[1];
-      const value = match[2];
-      if (name === undefined || value === undefined) continue;
-      raw.set(name, value.replace(/\s+/g, " ").trim());
+    for (const decl of splitCssDeclarations(target)) {
+      const colonIdx = decl.indexOf(":");
+      if (colonIdx === -1) continue;
+      const name = decl.slice(0, colonIdx).trim();
+      const value = decl.slice(colonIdx + 1).replace(/\s+/g, " ").trim();
+      if (!namePattern.test(name) || value.length === 0) continue;
+      raw.set(name, value);
     }
   }
 
