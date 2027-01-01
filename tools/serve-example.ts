@@ -113,14 +113,12 @@ function hasTraversal(decodedPath: string): boolean {
   return decodedPath.split("/").some((segment) => segment === "..");
 }
 
-/**
- * Creates a hardened local-only static HTTP server that serves `/example/` and `/tokens.css`
- * from `root` while rejecting path traversal, non-allowlisted files, and non-GET/HEAD methods.
- */
-export function createExampleServer(root: string): Server {
+export function createExampleRequestHandler(
+  root: string,
+): (req: IncomingMessage, res: ServerResponse) => void {
   const repoRoot = realpathSync(root);
 
-  return createServer((req: IncomingMessage, res: ServerResponse) => {
+  return (req: IncomingMessage, res: ServerResponse) => {
     const method = req.method ?? "GET";
     if (method !== "GET" && method !== "HEAD") {
       sendError(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
@@ -176,7 +174,15 @@ export function createExampleServer(root: string): Server {
     }
 
     res.end(body);
-  });
+  };
+}
+
+/**
+ * Creates a hardened local-only static HTTP server that serves `/example/` and `/tokens.css`
+ * from `root` while rejecting path traversal, non-allowlisted files, and non-GET/HEAD methods.
+ */
+export function createExampleServer(root: string): Server {
+  return createServer(createExampleRequestHandler(root));
 }
 
 function parsePort(argv: string[], env: NodeJS.ProcessEnv): number {
