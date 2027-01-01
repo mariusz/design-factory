@@ -75,6 +75,18 @@ function resolveRequestTarget(decodedPath: string, repoRoot: string): string | n
     return resolveContainedFile(path.join(exampleDir, relativeSubpath), exampleDir);
   }
 
+  if (decodedPath.startsWith("/design-system/")) {
+    const dsDir = resolveContainedDir(path.join(repoRoot, "design-system"), repoRoot);
+    if (!dsDir) {
+      return null;
+    }
+    const relativeSubpath = decodedPath.slice("/design-system/".length);
+    if (relativeSubpath.length === 0) {
+      return resolveContainedFile(path.join(dsDir, "components.html"), dsDir);
+    }
+    return resolveContainedFile(path.join(dsDir, relativeSubpath), dsDir);
+  }
+
   return null;
 }
 

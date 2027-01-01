@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Base components — Open Design Factory</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-shell">
+      <header class="ds-topbar">
+        <div>
+          <h1 class="ds-title">Base components</h1>
+          <p class="ds-subtitle">
+            Token-driven primitives for canvas rounds and built screens. Zero raw colors, two type families.
+          </p>
+        </div>
+        <div class="ds-actions">
+          <a class="ds-btn" href="./layouts/dashboard-split.html">View layouts</a>
+          <a class="ds-btn ds-btn--primary" href="../example/dashboard.html">Open dashboard</a>
+        </div>
+      </header>
+
+      <main class="ds-stack">
+        <section class="ds-panel ds-panel--padded" aria-labelledby="buttons-heading">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title" id="buttons-heading">Buttons &amp; filters</h2>
+          </div>
+          <div class="ds-actions">
+            <button type="button" class="ds-btn ds-btn--primary">Save changes</button>
+            <button type="button" class="ds-btn">Export CSV</button>
+            <button type="button" class="ds-btn ds-btn--ghost">Cancel</button>
+            <button type="button" class="ds-btn ds-btn--danger">Delete draft</button>
+            <button type="button" class="ds-btn" disabled>Disabled</button>
+          </div>
+        </section>
+
+        <section class="ds-panel ds-panel--padded" aria-labelledby="badges-heading">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title" id="badges-heading">Status badges &amp; notices</h2>
+          </div>
+          <div class="ds-actions">
+            <span class="ds-badge ds-badge--ok">Shipped</span>
+            <span class="ds-badge ds-badge--warn">Repaired</span>
+            <span class="ds-badge ds-badge--bad">Stopped</span>
+            <span class="ds-badge ds-badge--neutral">Draft</span>
+          </div>
+          <div class="ds-stack">
+            <div class="ds-notice" role="status">
+              Pick records are verified against tokens.css before implementation starts.
+            </div>
+            <div class="ds-notice ds-notice--warn" role="status">
+              One repair is allowed per run across review and verification.
+            </div>
+            <div class="ds-notice ds-notice--bad" role="alert">
+              Frame version changed after approval. Return this run to the human pick gate.
+            </div>
+          </div>
+        </section>
+
+        <section class="ds-panel ds-panel--padded" aria-labelledby="forms-heading">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title" id="forms-heading">Form controls</h2>
+          </div>
+          <form class="ds-form">
+            <div class="ds-field">
+              <label class="ds-label" for="screen-name">Screen name</label>
+              <input class="ds-input" id="screen-name" type="text" value="Factory run ledger" aria-describedby="screen-name-hint" />
+              <p class="ds-hint" id="screen-name-hint">Used for the pick record filename and page heading.</p>
+            </div>
+            <div class="ds-field">
+              <label class="ds-label" for="runner-select">Runner profile</label>
+              <select class="ds-select" id="runner-select">
+                <option value="linux-standard">linux-standard</option>
+                <option value="linux-gui">linux-gui</option>
+              </select>
+            </div>
+            <div class="ds-field">
+              <label class="ds-label" for="pick-note">Pick rationale</label>
+              <textarea class="ds-textarea" id="pick-note" rows="2">2B is clean and scannable. Keep the split layout.</textarea>
+              <p class="ds-error">Required when approvalStatus is approved.</p>
+            </div>
+          </form>
+        </section>
+
+        <section class="ds-panel ds-panel--padded" aria-labelledby="empty-heading">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title" id="empty-heading">Empty state</h2>
+          </div>
+          <div class="ds-empty-box">
+            <p>No design picks recorded yet. Run a canvas round, filter slop, and record the chosen frame.</p>
+            <button type="button" class="ds-btn ds-btn--primary">Start design round</button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

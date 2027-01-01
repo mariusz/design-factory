@@ -32,6 +32,7 @@ Two families only: Newsreader for display, Public Sans for body. Do not add Inte
 - Corners use `--radius`, `--radius-sm`, or `--radius-pill`. Borders are 1px hairlines with `--border` or `--border-strong`.
 - Hard-coded colors, sizes, and radii that already have a token must use the token.
 - Reusable screen primitives live in `design-system.css` and consume only tokens from `tokens.css`.
+- Compose new rounds and built screens from the base components (`design-system/components.html`) and layouts (`design-system/layouts/`). Read `design-system/README.md` before drawing.
 
 ## Rejected looks
 

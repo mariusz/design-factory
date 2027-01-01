@@ -11,10 +11,10 @@ description: Run a design round on a canvas, lint the frames, log critique, and 
 
 ## Run a round
 
-1. Read the feedback log, then look at the canvas. Trust the canvas over these files.
+1. Read `DESIGN.md`, `design-system/README.md`, and the feedback log, then look at the canvas. Trust the canvas over these files.
 2. Stay on the canvas. Write no product code until a person picks a frame to build.
 3. Never edit an earlier artboard. Each round gets a new page and new artboards. Shared tokens and components change the past if you edit them; add a new one instead.
-4. Make three or four variants that differ in structure, such as what opens the page, what is biggest, or how the columns split. A new color or size on the same layout is not a variant.
+4. Make three or four variants that differ in structure, starting from the base layouts in `design-system/layouts/` and base components in `design-system/components.html`. A new color or size on the same layout is not a variant.
 5. Use real copy from the spec. Shorten if you must; do not invent claims.
 6. Check a phone width as well as desktop.
 7. Lint each frame before anyone sees it. Save frame HTML and inspect JSON, then run `node --experimental-strip-types tools/canvas/frame-lint.ts --html <frame.html> --inspect <inspect.json>`. Fix or drop frames with findings. See [specs/design-picks.md](../../specs/design-picks.md).

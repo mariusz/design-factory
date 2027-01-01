@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layout: Dashboard split</title>
+    <link rel="stylesheet" href="../../tokens.css" />
+    <link rel="stylesheet" href="../../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-shell">
+      <header class="ds-topbar">
+        <div>
+          <h1 class="ds-title">Dashboard split layout</h1>
+          <p class="ds-subtitle">Top bar, four KPI readouts, primary table on the left, breakdown panel on the right.</p>
+        </div>
+        <div class="ds-actions">
+          <a class="ds-btn" href="../components.html">Components</a>
+          <button type="button" class="ds-btn ds-btn--primary">Export CSV</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="ds-kpi-grid" aria-label="Key metrics">
+          <article class="ds-panel"><p class="ds-kpi-label">Total runs</p><p class="ds-kpi-value">42</p><p class="ds-kpi-meta">Last 7 days</p></article>
+          <article class="ds-panel"><p class="ds-kpi-label">First-pass rate</p><p class="ds-kpi-value">76.2%</p><p class="ds-kpi-meta">32 of 42 runs</p></article>
+          <article class="ds-panel"><p class="ds-kpi-label">Repaired</p><p class="ds-kpi-value">7</p><p class="ds-kpi-meta">Within 1/1 budget</p></article>
+          <article class="ds-panel"><p class="ds-kpi-label">Stopped</p><p class="ds-kpi-value">3</p><p class="ds-kpi-meta">Human handoff</p></article>
+        </section>
+
+        <section class="ds-section-grid ds-section-grid--split" aria-label="Primary content">
+          <article class="ds-panel">
+            <div class="ds-panel-header">
+              <h2 class="ds-panel-title">Records</h2>
+              <div class="ds-filter-group" role="group" aria-label="Filter records">
+                <button type="button" class="ds-btn" aria-pressed="true">All</button>
+                <button type="button" class="ds-btn" aria-pressed="false">Shipped</button>
+                <button type="button" class="ds-btn" aria-pressed="false">Stopped</button>
+              </div>
+            </div>
+            <div class="ds-table-wrap">
+              <table class="ds-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Run</th>
+                    <th scope="col">Screen</th>
+                    <th scope="col" class="ds-num">Repairs</th>
+                    <th scope="col">Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>run-1042</td><td>Factory run ledger</td><td class="ds-num">0/1</td><td><span class="ds-badge ds-badge--ok">Shipped</span></td></tr>
+                  <tr><td>run-1041</td><td>Billing usage table</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--warn">Repaired</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="ds-panel">
+            <div class="ds-panel-header">
+              <h2 class="ds-panel-title">Breakdown</h2>
+            </div>
+            <ol class="ds-bars">
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Mon</span>
+                <div class="ds-bar-track"><div class="ds-bar-fill--ok" style="width: 83%"></div><div class="ds-bar-fill--warn" style="width: 17%"></div></div>
+                <span class="ds-num">6 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Tue</span>
+                <div class="ds-bar-track"><div class="ds-bar-fill--ok" style="width: 75%"></div><div class="ds-bar-fill--warn" style="width: 12.5%"></div><div class="ds-bar-fill--bad" style="width: 12.5%"></div></div>
+                <span class="ds-num">8 runs</span>
+              </li>
+            </ol>
+            <div class="ds-legend">
+              <span class="ds-legend-item"><span class="ds-swatch ds-swatch--ok" aria-hidden="true"></span>Shipped</span>
+              <span class="ds-legend-item"><span class="ds-swatch ds-swatch--warn" aria-hidden="true"></span>Repaired</span>
+              <span class="ds-legend-item"><span class="ds-swatch ds-swatch--bad" aria-hidden="true"></span>Stopped</span>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

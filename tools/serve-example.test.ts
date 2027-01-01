@@ -88,6 +88,16 @@ describe("serve-example", () => {
     expect(dashboard.status).toBe(200);
     expect(dashboard.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(dashboard.body).toContain("../design-system.css");
+
+    const components = await sendRawRequest(port, "/design-system/components.html");
+    expect(components.status).toBe(200);
+    expect(components.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(components.body).toContain("Base components");
+
+    const layout = await sendRawRequest(port, "/design-system/layouts/sidebar-workspace.html");
+    expect(layout.status).toBe(200);
+    expect(layout.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(layout.body).toContain("Sidebar workspace");
   });
 
   it("rejects non-allowlisted repo files and path traversal", async () => {

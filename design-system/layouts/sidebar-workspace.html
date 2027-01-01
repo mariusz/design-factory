@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layout: Sidebar workspace</title>
+    <link rel="stylesheet" href="../../tokens.css" />
+    <link rel="stylesheet" href="../../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-app-layout">
+      <aside class="ds-sidebar" aria-label="Workspace navigation">
+        <p class="ds-brand">Design factory</p>
+        <nav class="ds-nav">
+          <a class="ds-nav-link" href="./sidebar-workspace.html" aria-current="page">Runs</a>
+          <a class="ds-nav-link" href="./dashboard-split.html">Overview</a>
+          <a class="ds-nav-link" href="./detail-drawer.html">Triage</a>
+          <a class="ds-nav-link" href="./settings-form.html">Settings</a>
+          <a class="ds-nav-link" href="../components.html">Components</a>
+        </nav>
+      </aside>
+
+      <main class="ds-app-main">
+        <header class="ds-topbar">
+          <div>
+            <h1 class="ds-title">Sidebar workspace</h1>
+            <p class="ds-subtitle">Left navigation rail paired with a compact metric strip and full-width table.</p>
+          </div>
+          <div class="ds-actions">
+            <button type="button" class="ds-btn ds-btn--primary">Start run</button>
+          </div>
+        </header>
+
+        <section class="ds-metric-strip" aria-label="Summary metrics">
+          <div class="ds-metric"><p class="ds-kpi-label">Active runs</p><p class="ds-kpi-value">4</p><p class="ds-kpi-meta">2 in review</p></div>
+          <div class="ds-metric"><p class="ds-kpi-label">Awaiting pick</p><p class="ds-kpi-value">2</p><p class="ds-kpi-meta">Human gate</p></div>
+          <div class="ds-metric"><p class="ds-kpi-label">Shipped today</p><p class="ds-kpi-value">6</p><p class="ds-kpi-meta">0 regressions</p></div>
+        </section>
+
+        <section class="ds-panel ds-panel--padded ds-stack" aria-label="Workspace table">
+          <div class="ds-table-wrap">
+            <table class="ds-table">
+              <thead>
+                <tr>
+                  <th scope="col">Run</th>
+                  <th scope="col">Screen</th>
+                  <th scope="col">Worker</th>
+                  <th scope="col" class="ds-num">Repairs</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>run-1042</td><td>Factory run ledger</td><td>shipper</td><td class="ds-num">0/1</td><td><span class="ds-badge ds-badge--ok">Shipped</span></td></tr>
+                <tr><td>run-1041</td><td>Billing usage table</td><td>verifier</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--warn">Repaired</span></td></tr>
+                <tr><td>run-1039</td><td>Webhook delivery log</td><td>foreman</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--bad">Stopped</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

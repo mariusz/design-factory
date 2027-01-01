@@ -314,6 +314,66 @@ function evalFactoryAndPrivacyGate(root: string): EvalResult {
   };
 }
 
+function evalDesignSystemKit(root: string): EvalResult {
+  const sources = loadFrameLintSources(root);
+  const dsCss = read(root, "design-system.css");
+  const kitPages = [
+    "design-system/components.html",
+    "design-system/layouts/dashboard-split.html",
+    "design-system/layouts/sidebar-workspace.html",
+    "design-system/layouts/settings-form.html",
+    "design-system/layouts/detail-drawer.html",
+  ];
+  const syntheticInspect = parseInspectFrame(
+    JSON.stringify({
+      design: {
+        colors: [],
+        backgrounds: [],
+        fonts: ['"Public Sans", sans-serif', '"Newsreader", serif'],
+        fontSizes: [],
+        radii: [],
+        shadows: [],
+        cssVariables: {},
+      },
+    }),
+  );
+
+  const details: string[] = [];
+
+  for (const pagePath of kitPages) {
+    const html = read(root, pagePath);
+    const findings = frameLintFindings({
+      html: `${html}\n<style>\n${dsCss}\n</style>`,
+      inspect: syntheticInspect,
+      sources,
+    });
+    for (const item of findings) {
+      details.push(`${pagePath} (${item.rule}): ${item.message}`);
+    }
+    const h1Count = [...html.matchAll(/<h1\b[^>]*>/gi)].length;
+    if (h1Count !== 1) {
+      details.push(`${pagePath}: expected 1 <h1>, found ${h1Count}`);
+    }
+    if (!/<main\b/.test(html)) {
+      details.push(`${pagePath}: missing <main> landmark`);
+    }
+    if (!html.includes("tokens.css") || !html.includes("design-system.css")) {
+      details.push(`${pagePath}: must link tokens.css and design-system.css`);
+    }
+  }
+
+  return {
+    id: "design-system-kit-compliance",
+    name: "Base components & 4 layouts pass frame-lint and landmark checks",
+    passed: details.length === 0,
+    summary:
+      details.length === 0
+        ? `${kitPages.length}/${kitPages.length} kit pages clean (0 lint findings, valid landmarks)`
+        : `${details.length} kit compliance failures`,
+    details,
+  };
+}
+
 export function runFactoryEvals(root: string = ROOT): EvalSuiteReport {
   const results: EvalResult[] = [
     evalSlopFilterRejectsRound1(root),
@@ -321,6 +381,7 @@ export function runFactoryEvals(root: string = ROOT): EvalSuiteReport {
     evalPickRecordContract(root),
     evalBuiltScreenCompliance(root),
     evalBuiltScreenSpecContract(root),
+    evalDesignSystemKit(root),
     evalDeliveryGuardrails(),
     evalFactoryAndPrivacyGate(root),
   ];

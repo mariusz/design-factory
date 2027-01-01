@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layout: Settings form</title>
+    <link rel="stylesheet" href="../../tokens.css" />
+    <link rel="stylesheet" href="../../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-shell ds-shell--narrow">
+      <header class="ds-topbar">
+        <div>
+          <h1 class="ds-title">Factory settings</h1>
+          <p class="ds-subtitle">Single-column narrow shell for configuration, policies, and account forms.</p>
+        </div>
+        <div class="ds-actions">
+          <a class="ds-btn" href="../components.html">Components</a>
+        </div>
+      </header>
+
+      <main class="ds-stack">
+        <div class="ds-notice" role="status">
+          Changes here update factory.yaml defaults on the next run.
+        </div>
+
+        <section class="ds-panel ds-panel--padded">
+          <form class="ds-form">
+            <div class="ds-field">
+              <label class="ds-label" for="repo-name">Repository</label>
+              <input class="ds-input" id="repo-name" type="text" value="mariusz/design-factory" aria-describedby="repo-hint" />
+              <p class="ds-hint" id="repo-hint">Target GitHub repository for pull requests opened by the shipper.</p>
+            </div>
+
+            <div class="ds-field">
+              <label class="ds-label" for="default-runner">Default runner</label>
+              <select class="ds-select" id="default-runner">
+                <option value="linux-standard">linux-standard</option>
+                <option value="linux-gui">linux-gui</option>
+              </select>
+            </div>
+
+            <div class="ds-field">
+              <label class="ds-label" for="repair-limit">Repair budget</label>
+              <input class="ds-input" id="repair-limit" type="text" value="1" readonly aria-describedby="repair-hint" />
+              <p class="ds-hint" id="repair-hint">Review and verification share one repair. A second failure stops the run.</p>
+            </div>
+
+            <div class="ds-form-footer">
+              <button type="button" class="ds-btn ds-btn--ghost">Discard</button>
+              <button type="button" class="ds-btn ds-btn--primary">Save settings</button>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

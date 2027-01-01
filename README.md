@@ -93,6 +93,7 @@ To use another canvas, point those workers at that canvas's MCP server, or save 
 Replace:
 
 - [`tokens.css`](tokens.css) — the token source of truth
+- [`design-system.css`](design-system.css) & [`design-system/`](design-system/README.md) — base components and layout templates the design agent composes from
 - [`DESIGN.md`](DESIGN.md) — allowed type families, guardrails, rejected looks
 - [`skills/unslop-ui/SKILL.md`](skills/unslop-ui/SKILL.md) — Quick searches the lint reads
 

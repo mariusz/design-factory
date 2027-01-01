@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layout: Master-detail inspector</title>
+    <link rel="stylesheet" href="../../tokens.css" />
+    <link rel="stylesheet" href="../../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-shell">
+      <header class="ds-topbar">
+        <div>
+          <h1 class="ds-title">Run triage</h1>
+          <p class="ds-subtitle">Master-detail layout: selectable list on the left, structured inspector on the right.</p>
+        </div>
+        <div class="ds-actions">
+          <a class="ds-btn" href="../components.html">Components</a>
+          <button type="button" class="ds-btn ds-btn--primary">Re-run gate</button>
+        </div>
+      </header>
+
+      <main class="ds-section-grid ds-section-grid--detail">
+        <section class="ds-panel" aria-label="Run list">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title">Stopped &amp; repaired runs</h2>
+          </div>
+          <div class="ds-table-wrap">
+            <table class="ds-table">
+              <thead>
+                <tr>
+                  <th scope="col">Run</th>
+                  <th scope="col">Screen</th>
+                  <th scope="col" class="ds-num">Repairs</th>
+                  <th scope="col">Outcome</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr aria-selected="true"><td>run-1039</td><td>Webhook delivery log</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--bad">Stopped</span></td></tr>
+                <tr><td>run-1041</td><td>Billing usage table</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--warn">Repaired</span></td></tr>
+                <tr><td>run-1037</td><td>API keys panel</td><td class="ds-num">1/1</td><td><span class="ds-badge ds-badge--warn">Repaired</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside class="ds-panel ds-panel--padded" aria-label="Selected run detail">
+          <div class="ds-panel-header">
+            <h2 class="ds-panel-title">run-1039</h2>
+            <span class="ds-badge ds-badge--bad">Stopped</span>
+          </div>
+          <dl class="ds-kv">
+            <div class="ds-kv-row"><dt>Screen</dt><dd>Webhook delivery log</dd></div>
+            <div class="ds-kv-row"><dt>Stopped at</dt><dd>verify (second failure)</dd></div>
+            <div class="ds-kv-row"><dt>Repairs used</dt><dd>1/1</dd></div>
+            <div class="ds-kv-row"><dt>Duration</dt><dd>9m 11s</dd></div>
+            <div class="ds-kv-row"><dt>Pick record</dt><dd>webhook-log.yaml</dd></div>
+          </dl>
+          <div class="ds-stack">
+            <div class="ds-notice ds-notice--bad" role="alert">
+              Verification failed a second time after the single allowed repair. Needs human review.
+            </div>
+            <div class="ds-actions">
+              <button type="button" class="ds-btn">View diff</button>
+              <button type="button" class="ds-btn ds-btn--primary">Open handoff</button>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+  </body>
+</html>

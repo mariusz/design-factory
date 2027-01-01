@@ -9,13 +9,13 @@ describe("factory proof-of-concept evals", () => {
   it("passes every end-to-end eval on the dashboard screen and design system", () => {
     const report = runFactoryEvals(root);
 
-    expect(report.total).toBe(7);
+    expect(report.total).toBe(8);
     for (const result of report.results) {
       expect(result.passed, `${result.id}: ${result.details.join("; ")}`).toBe(true);
     }
     expect(report.allPassed).toBe(true);
 
     const scorecard = formatEvalScorecard(report);
-    expect(scorecard).toContain("Score: 7/7 passed");
+    expect(scorecard).toContain("Score: 8/8 passed");
   });
 });
