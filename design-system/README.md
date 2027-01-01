@@ -1,13 +1,14 @@
 # Base design system — components and layouts
 
-The design agent, writer, and reviewer read these component bundles and layouts before drawing, building, or reviewing a screen. Every component is self-contained in `design-system/components/<name>/` with four files:
+The design agent, writer, and reviewer read these component bundles and layouts before drawing, building, or reviewing a screen. Every component is self-contained in `design-system/components/<name>/` with five files:
 
-- `component.html` — canonical semantic HTML
-- `component.css` — token-only CSS (zero raw hex values)
-- `rules.yaml` — machine-readable `whenToUse`, `whenNotToUse`, `classes`, and `tokens`
-- `description.md` — concise usage, state, and accessibility guidance
+- `spec.yaml` — platform-neutral [Spectacular](https://spectacular.systems) component contract (`anatomy`, `props`, `default`, `variants`, token references)
+- `guidelines.yaml` — [Spectacular](https://spectacular.systems) consumer usage rules with RFC 2119 obligation levels (`must`, `should`, `should-not`, `must-not`, `may`)
+- `component.html` — canonical semantic HTML reference
+- `component.css` — token-only CSS reference (zero raw hex values)
+- `description.md` — concise usage, state, and accessibility summary
 
-Validate every component bundle with:
+Validate every component bundle (Spectacular JSON Schema + `DSPEC` semantic rules, token coverage against `tokens.css`, and `frame-lint`) with:
 
 ```sh
 npm run validate-components

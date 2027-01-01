@@ -1,0 +1,28 @@
+meta:
+  concern: badge
+  status: ratified
+behavior:
+  - statement: "Use Status badge to show a finite, semantic workflow state (Shipped, Repaired, Stopped, Draft) in a table cell or detail header."
+    level: should
+  - statement: "Attach interactive click or filter-toggle behavior to a Status badge."
+    level: must-not
+    alternatives:
+      - to: button
+    instead: "Use Button with pressed state (aria-pressed on web) for toggleable filters."
+props:
+  - statement: "Keep badge labels to one concrete state word (Shipped, Repaired, Stopped, Draft)."
+    level: should
+layout:
+  - statement: "Place a Status badge above a page heading as a decorative eyebrow, pill, or marketing tag."
+    level: must-not
+    checkedBy: automated
+    checks:
+      - to: tools/canvas/frame-lint.ts
+  - statement: "Stack multiple badges inside a single table row when one status column communicates the state."
+    level: should-not
+styles:
+  - statement: "Pair each semantic ink token (--status-ok, --status-warn, --status-bad) with its matching soft surface token (-bg)."
+    level: must
+    checkedBy: automated
+    checks:
+      - to: tools/design-system/components.ts

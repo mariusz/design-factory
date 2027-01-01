@@ -20,6 +20,7 @@
     "validate-factory": "node --experimental-strip-types tools/factory/validate.ts"
   },
   "dependencies": {
+    "@directededges/specs-schema-core": "^0.1.0",
     "ajv": "^8.21.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"

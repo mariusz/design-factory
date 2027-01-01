@@ -1,0 +1,108 @@
+title: Status badge
+anatomy:
+  root:
+    type: container
+    role: status
+  label:
+    type: text
+props:
+  tone:
+    type: string
+    default: neutral
+    enum:
+      - neutral
+      - ok
+      - warn
+      - bad
+  label:
+    type: string
+    nullable: false
+    examples:
+      - Shipped
+      - Repaired
+      - Stopped
+      - Draft
+default:
+  layout:
+    - root:
+        - label
+  elements:
+    root:
+      styles:
+        layoutMode: HORIZONTAL
+        mainAxisAlignment: CENTER
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: HUG
+        layoutSizingVertical: HUG
+        padding:
+          top:
+            $token: --space-1
+            $type: dimension
+          bottom:
+            $token: --space-1
+            $type: dimension
+          start:
+            $token: --space-2
+            $type: dimension
+          end:
+            $token: --space-2
+            $type: dimension
+        cornerRadius:
+          $token: --radius-pill
+          $type: dimension
+        backgroundColor:
+          $token: --surface-sunken
+          $type: color
+    label:
+      content:
+        $binding: "#/props/label"
+      styles:
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+          fontStyle: SemiBold
+          lineHeight: "110%"
+variants:
+  - configuration:
+      tone: ok
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-ok-bg
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --status-ok
+            $type: color
+  - configuration:
+      tone: warn
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-warn-bg
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --status-warn
+            $type: color
+  - configuration:
+      tone: bad
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-bad-bg
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --status-bad
+            $type: color

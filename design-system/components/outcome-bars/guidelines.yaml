@@ -1,0 +1,19 @@
+meta:
+  concern: outcome-bars
+  status: ratified
+behavior:
+  - statement: "Use Stacked outcome bars to compare proportional status breakdowns across a short series (around 5 to 10 rows) in a secondary dashboard panel."
+    level: should
+  - statement: "Plot high-frequency time series or continuous values with more than roughly 10 rows in Stacked outcome bars."
+    level: must-not
+accessibility:
+  - statement: "Provide a text summary of the exact counts on each bar track (aria-label on web) alongside a visible numeric total and legend."
+    level: must
+  - statement: "Omit the legend or rely on color alone without numeric totals."
+    level: must-not
+styles:
+  - statement: "Map bar segments strictly to --status-ok, --status-warn, and --status-bad."
+    level: must
+    checkedBy: automated
+    checks:
+      - to: tools/design-system/components.ts

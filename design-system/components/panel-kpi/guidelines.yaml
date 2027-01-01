@@ -1,0 +1,23 @@
+meta:
+  concern: panel-kpi
+  status: ratified
+behavior:
+  - statement: "Use KPI panel to highlight 3 to 4 top-level numeric metrics at the top of a dashboard or ledger, pairing each headline number with one factual grounding line."
+    level: should
+  - statement: "Wrap narrative prose or multi-step forms inside a KPI panel."
+    level: must-not
+layout:
+  - statement: "Show more than 4 KPI panels in one row."
+    level: must-not
+    alternatives:
+      - to: data-table
+    instead: "Move secondary metrics into a Data table or detail panel."
+styles:
+  - statement: "Add colored left stripes, drop shadows, or gradient fills to KPI panels."
+    level: must-not
+    instead: "Keep uniform 1px --border hairlines on all four sides."
+    checkedBy: automated
+    checks:
+      - to: tools/canvas/frame-lint.ts
+  - statement: "Render KPI numbers and grounding counts with tabular numerals (font-variant-numeric: tabular-nums on web)."
+    level: must

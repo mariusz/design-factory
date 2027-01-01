@@ -10,7 +10,12 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": true,
+    "paths": {
+      "@directededges/specs-schema-core": [
+        "./node_modules/@directededges/specs-schema-core/dist/index.d.ts"
+      ]
+    }
   },
   "include": ["tools/**/*.ts", "vitest.config.ts"]
 }
