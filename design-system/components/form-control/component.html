@@ -1,0 +1,23 @@
+<form class="ds-form">
+  <div class="ds-field">
+    <label class="ds-label" for="screen-name">Screen name</label>
+    <input class="ds-input" id="screen-name" type="text" value="Factory run ledger" aria-describedby="screen-name-hint" />
+    <p class="ds-hint" id="screen-name-hint">Used for the pick record filename and page heading.</p>
+  </div>
+  <div class="ds-field">
+    <label class="ds-label" for="runner-select">Runner profile</label>
+    <select class="ds-select" id="runner-select">
+      <option value="linux-standard">linux-standard</option>
+      <option value="linux-gui">linux-gui</option>
+    </select>
+  </div>
+  <div class="ds-field">
+    <label class="ds-label" for="pick-note">Pick rationale</label>
+    <textarea class="ds-textarea" id="pick-note" rows="2">2B is clean and scannable.</textarea>
+    <p class="ds-error">Required when approvalStatus is approved.</p>
+  </div>
+  <div class="ds-form-footer">
+    <button type="button" class="ds-btn ds-btn--ghost">Discard</button>
+    <button type="button" class="ds-btn ds-btn--primary">Save settings</button>
+  </div>
+</form>

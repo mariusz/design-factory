@@ -1,0 +1,22 @@
+name: data-table
+title: Data table
+category: data-display
+classes:
+  - .ds-table-wrap
+  - .ds-table
+  - .ds-num
+tokens:
+  - --accent-soft
+  - --border
+  - --muted
+  - --font-size-xs
+  - --font-size-sm
+  - --space-2
+  - --space-3
+whenToUse:
+  - Comparing structured records across shared columns (runs, invoices, logs, members).
+  - Highlighting a selected row in a master-detail layout with aria-selected="true".
+whenNotToUse:
+  - Displaying key-value properties of a single record (use a <dl class="ds-kv"> inspector instead).
+  - Rendering tables without <thead> and <th scope="col"> headers.
+  - Left-aligning numeric columns without .ds-num and tabular-nums.

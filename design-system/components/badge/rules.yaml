@@ -1,0 +1,28 @@
+name: badge
+title: Status badge
+category: status
+classes:
+  - .ds-badge
+  - .ds-badge--ok
+  - .ds-badge--warn
+  - .ds-badge--bad
+  - .ds-badge--neutral
+tokens:
+  - --surface-sunken
+  - --muted
+  - --status-ok
+  - --status-ok-bg
+  - --status-warn
+  - --status-warn-bg
+  - --status-bad
+  - --status-bad-bg
+  - --font-size-xs
+  - --radius-pill
+  - --space-1
+  - --space-2
+whenToUse:
+  - Showing a finite, semantic workflow state (Shipped, Repaired, Stopped, Draft) in a table cell or detail header.
+whenNotToUse:
+  - Adding decorative pills, eyebrows, or category marketing tags above a page heading.
+  - Using interactive click behavior on a badge (use .ds-btn with aria-pressed instead).
+  - Stacking more than one badge per table row when a single status column is clearer.

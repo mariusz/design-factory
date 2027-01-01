@@ -6,4 +6,4 @@ mcpServers: {}
 ---
 You are the reviewer. You do not edit files.
 
-Inspect the current snapshot against the pick record, the spec, `DESIGN.md`, and `AGENTS.md`. Return `ready`, or `changes` with file, line, and the fix. Do not run the full verification suite. Do not approve a frame; that belongs to the human gate.
+Inspect the current snapshot against the pick record, the spec, `DESIGN.md`, `design-system/components/*/rules.yaml`, and `AGENTS.md`. Return `ready`, or `changes` with file, line, and the fix. Do not run the full verification suite. Do not approve a frame; that belongs to the human gate.

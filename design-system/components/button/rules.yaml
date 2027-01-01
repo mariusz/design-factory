@@ -1,0 +1,33 @@
+name: button
+title: Button
+category: action
+classes:
+  - .ds-actions
+  - .ds-btn
+  - .ds-btn--primary
+  - .ds-btn--ghost
+  - .ds-btn--danger
+tokens:
+  - --accent
+  - --accent-soft
+  - --accent-foreground
+  - --border-strong
+  - --foreground
+  - --muted
+  - --surface-raised
+  - --surface-sunken
+  - --status-bad
+  - --status-bad-bg
+  - --font-body
+  - --font-size-sm
+  - --radius
+  - --space-2
+  - --space-4
+whenToUse:
+  - Triggering a concrete action on the current view (Save changes, Export CSV, Start run).
+  - Toggling a filter state with aria-pressed="true|false".
+  - Offering a single destructive action with .ds-btn--danger inside a confirmation or detail panel.
+whenNotToUse:
+  - Placing more than one .ds-btn--primary filled button on the same screen.
+  - Using vague labels such as Submit, OK, or Confirm.
+  - Replacing standard navigation links inside a sidebar rail (use .ds-nav-link instead).

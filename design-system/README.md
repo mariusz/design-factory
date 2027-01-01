@@ -1,21 +1,32 @@
 # Base design system — components and layouts
 
-The design agent and writer compose screens from these primitives rather than inventing one-off markup. Every component and layout consumes only tokens from [`tokens.css`](../tokens.css) via [`design-system.css`](../design-system.css).
+The design agent, writer, and reviewer read these component bundles and layouts before drawing, building, or reviewing a screen. Every component is self-contained in `design-system/components/<name>/` with four files:
 
-## Base components ([`components.html`](components.html))
+- `component.html` — canonical semantic HTML
+- `component.css` — token-only CSS (zero raw hex values)
+- `rules.yaml` — machine-readable `whenToUse`, `whenNotToUse`, `classes`, and `tokens`
+- `description.md` — concise usage, state, and accessibility guidance
 
-| Component | Classes | Rules |
+Validate every component bundle with:
+
+```sh
+npm run validate-components
+```
+
+## Base component bundles (`design-system/components/`)
+
+| Component | Folder | Category |
 | --- | --- | --- |
-| Buttons | `.ds-btn`, `--primary`, `--ghost`, `--danger`, `[aria-pressed="true"]` | One filled `--primary` button per screen. Name the action (`Export CSV`, `Save changes`), never `Submit` or `OK`. |
-| Status badges | `.ds-badge`, `--ok`, `--warn`, `--bad`, `--neutral` | Semantic states only; never decorative tags. |
-| Form controls | `.ds-form`, `.ds-field`, `.ds-label`, `.ds-input`, `.ds-select`, `.ds-textarea`, `.ds-hint`, `.ds-error`, `.ds-form-footer` | Label above input, visible `:focus-visible` ring, helper/error text tied by `aria-describedby`. |
-| Panels & KPIs | `.ds-panel`, `.ds-kpi-grid`, `.ds-kpi-label`, `.ds-kpi-value`, `.ds-kpi-meta`, `.ds-metric-strip`, `.ds-metric` | 1px `--border` hairlines on `--surface-raised`. Numbers use `tabular-nums`. No thick side stripes. |
-| Data table | `.ds-table-wrap`, `.ds-table`, `.ds-num`, `tr[aria-selected="true"]` | Semantic `<thead>` + `<th scope="col">`. Right-align numeric columns with `.ds-num`. |
-| Key-value list | `.ds-kv`, `.ds-kv-row` (`<dl>` / `<dt>` / `<dd>`) | Use inside detail inspectors and summary sidebars. |
-| Stacked outcome bars | `.ds-bars`, `.ds-bar-row`, `.ds-bar-track`, `.ds-bar-fill--ok|--warn|--bad`, `.ds-legend` | Always pair bars with a legend and row count. |
-| Inline notice | `.ds-notice`, `--warn`, `--bad` | Hairline border and soft semantic fill; never a colored left stripe. |
-| Empty state | `.ds-empty-box` | One plain sentence plus one concrete action button. |
-| Navigation & filters | `.ds-sidebar`, `.ds-nav`, `.ds-nav-link[aria-current="page"]`, `.ds-filter-group` | Keep active states on `--accent-soft`, not neon fills. |
+| Button | [`components/button/`](components/button/description.md) | action |
+| Status badge | [`components/badge/`](components/badge/description.md) | status |
+| KPI panel | [`components/panel-kpi/`](components/panel-kpi/description.md) | data-display |
+| Data table | [`components/data-table/`](components/data-table/description.md) | data-display |
+| Form control | [`components/form-control/`](components/form-control/description.md) | input |
+| Inline notice | [`components/notice/`](components/notice/description.md) | feedback |
+| Empty state | [`components/empty-state/`](components/empty-state/description.md) | feedback |
+| Stacked outcome bars | [`components/outcome-bars/`](components/outcome-bars/description.md) | data-display |
+
+All components are also rendered together on the live specimen sheet: [`components.html`](components.html).
 
 ## Base layouts (`design-system/layouts/`)
 

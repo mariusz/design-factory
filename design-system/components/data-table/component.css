@@ -1,0 +1,41 @@
+.ds-table-wrap {
+  overflow-x: auto;
+}
+
+.ds-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.ds-table th,
+.ds-table td {
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ds-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: var(--font-size-xs);
+}
+
+.ds-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ds-table tbody tr[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.ds-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ds-table th.ds-num {
+  text-align: right;
+}

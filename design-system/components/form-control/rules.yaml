@@ -1,0 +1,37 @@
+name: form-control
+title: Form control
+category: input
+classes:
+  - .ds-form
+  - .ds-field
+  - .ds-label
+  - .ds-input
+  - .ds-select
+  - .ds-textarea
+  - .ds-hint
+  - .ds-error
+  - .ds-form-footer
+tokens:
+  - --accent
+  - --border
+  - --border-strong
+  - --foreground
+  - --muted
+  - --status-bad
+  - --surface-raised
+  - --font-body
+  - --font-size-xs
+  - --font-size-sm
+  - --line-height-base
+  - --radius
+  - --space-1
+  - --space-2
+  - --space-3
+  - --space-4
+whenToUse:
+  - Capturing structured user input in settings pages, filters, and pick forms.
+  - Pairing every control with a visible <label for="..."> above the input and optional .ds-hint or .ds-error tied via aria-describedby.
+whenNotToUse:
+  - Relying on placeholder text as a substitute for a visible <label>.
+  - Adding helper lines that only restate the label word for word.
+  - Building multi-column dense forms when a single 44rem narrow column (.ds-shell--narrow) is easier to scan.

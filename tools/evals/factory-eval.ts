@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import { validateDesignPickFile } from "../canvas/design-pick.ts";
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
 import { runDelivery } from "../delivery/budget.ts";
+import { loadDesignSystemComponents, validateDesignSystemComponents } from "../design-system/components.ts";
 import { validateFactory } from "../factory/validate.ts";
 import { lintRepo } from "../lint.ts";
 
@@ -362,13 +363,19 @@ function evalDesignSystemKit(root: string): EvalResult {
     }
   }
 
+  const componentFindings = validateDesignSystemComponents(root);
+  const componentCount = loadDesignSystemComponents(root).length;
+  for (const item of componentFindings) {
+    details.push(item);
+  }
+
   return {
     id: "design-system-kit-compliance",
-    name: "Base components & 4 layouts pass frame-lint and landmark checks",
+    name: "Base component bundles (html+css+yaml+md) & 4 layouts pass checks",
     passed: details.length === 0,
     summary:
       details.length === 0
-        ? `${kitPages.length}/${kitPages.length} kit pages clean (0 lint findings, valid landmarks)`
+        ? `${componentCount} component bundles + ${kitPages.length} kit pages clean (0 lint/schema findings)`
         : `${details.length} kit compliance failures`,
     details,
   };

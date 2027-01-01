@@ -1,0 +1,19 @@
+.ds-notice {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: var(--font-size-sm);
+}
+
+.ds-notice--warn {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border-color: var(--border);
+}
+
+.ds-notice--bad {
+  background: var(--status-bad-bg);
+  color: var(--status-bad);
+  border-color: var(--border);
+}

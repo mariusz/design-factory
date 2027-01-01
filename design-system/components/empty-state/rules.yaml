@@ -1,0 +1,19 @@
+name: empty-state
+title: Empty state
+category: feedback
+classes:
+  - .ds-empty-box
+tokens:
+  - --border-strong
+  - --muted
+  - --font-size-sm
+  - --radius
+  - --space-3
+  - --space-4
+  - --space-8
+whenToUse:
+  - Showing a clean placeholder inside a panel or workspace when a collection has zero records yet.
+  - Pairing one plain sentence with a single primary action button that creates the first record.
+whenNotToUse:
+  - Adding decorative illustrations, emoji icons, or hype copy ("Get started in seconds!").
+  - Replacing an inline filter zero-match message inside a table (use a plain <p class="ds-empty"> line instead).
