@@ -1,0 +1,26 @@
+{
+  "document": { "title": "Slop frame", "width": 1440, "height": 900, "htmlChars": 900 },
+  "design": {
+    "colors": ["#000000", "#ffffff", "#1f6f6a"],
+    "backgrounds": ["#000000"],
+    "fonts": ["Inter, sans-serif"],
+    "fontSizes": ["16px"],
+    "radii": ["8px"],
+    "shadows": ["0 0 40px #1f6f6a"],
+    "cssVariables": {}
+  },
+  "elements": [],
+  "problems": [
+    {
+      "type": "overlap",
+      "selector": "h1",
+      "other": "p",
+      "detail": "overlaps p"
+    }
+  ],
+  "problemCount": 1,
+  "version": "1",
+  "status": "Draft",
+  "statusCategory": "draft",
+  "approvalStatus": "draft"
+}

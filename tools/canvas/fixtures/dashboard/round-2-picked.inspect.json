@@ -1,0 +1,29 @@
+{
+  "document": { "title": "Factory run ledger — Round 2B", "width": 1440, "height": 900, "htmlChars": 920 },
+  "design": {
+    "colors": ["#1a2428", "#4d5c61", "#1f6f6a", "#246b4c"],
+    "backgrounds": ["#e7eef0", "#f4f8f8", "#d9ede3"],
+    "fonts": ["\"Public Sans\", sans-serif", "\"Newsreader\", serif"],
+    "fontSizes": ["16px", "40px"],
+    "radii": ["8px", "999px"],
+    "shadows": [],
+    "cssVariables": {
+      "--surface": "#e7eef0",
+      "--surface-raised": "#f4f8f8",
+      "--foreground": "#1a2428",
+      "--accent": "#1f6f6a",
+      "--status-ok": "#246b4c",
+      "--status-ok-bg": "#d9ede3",
+      "--font-body": "\"Public Sans\", sans-serif",
+      "--font-display": "\"Newsreader\", serif",
+      "--radius": "0.5rem"
+    }
+  },
+  "elements": [],
+  "problems": [],
+  "problemCount": 0,
+  "version": "2",
+  "status": "Approved",
+  "statusCategory": "approved",
+  "approvalStatus": "approved"
+}

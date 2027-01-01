@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Factory run ledger</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../design-system.css" />
+  </head>
+  <body>
+    <div class="ds-shell">
+      <header class="ds-topbar">
+        <div>
+          <h1 class="ds-title">Factory run ledger</h1>
+          <p class="ds-subtitle">
+            Last 7 days across canvas rounds, human picks, and one-repair delivery runs.
+          </p>
+        </div>
+        <div class="ds-actions">
+          <a class="ds-btn" href="./index.html">Workshop notes</a>
+          <button type="button" class="ds-btn ds-btn--primary" id="export-csv">Export CSV</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="ds-kpi-grid" aria-label="Weekly summary">
+          <article class="ds-panel">
+            <p class="ds-kpi-label">Runs this week</p>
+            <p class="ds-kpi-value">42</p>
+            <p class="ds-kpi-meta">Across 6 screens</p>
+          </article>
+
+          <article class="ds-panel">
+            <p class="ds-kpi-label">First-pass ship rate</p>
+            <p class="ds-kpi-value">76.2%</p>
+            <p class="ds-kpi-meta">32 of 42 shipped on pass 1</p>
+          </article>
+
+          <article class="ds-panel">
+            <p class="ds-kpi-label">Repaired runs</p>
+            <p class="ds-kpi-value">7</p>
+            <p class="ds-kpi-meta">Used 1/1 repair budget</p>
+          </article>
+
+          <article class="ds-panel">
+            <p class="ds-kpi-label">Stopped runs</p>
+            <p class="ds-kpi-value">3</p>
+            <p class="ds-kpi-meta">2 second failure, 1 stale frame</p>
+          </article>
+        </section>
+
+        <section class="ds-section-grid ds-section-grid--split" aria-label="Run details">
+          <article class="ds-panel">
+            <div class="ds-panel-header">
+              <h2 class="ds-panel-title">Recent runs (<span id="visible-count">6</span>)</h2>
+              <div class="ds-filter-group" role="group" aria-label="Filter runs by outcome">
+                <button type="button" class="ds-btn" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="ds-btn" data-filter="shipped" aria-pressed="false">Shipped</button>
+                <button type="button" class="ds-btn" data-filter="repaired" aria-pressed="false">Repaired</button>
+                <button type="button" class="ds-btn" data-filter="stopped" aria-pressed="false">Stopped</button>
+              </div>
+            </div>
+
+            <div class="ds-table-wrap">
+              <table class="ds-table" id="runs-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Run</th>
+                    <th scope="col">Screen</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col" class="ds-num">Repairs</th>
+                    <th scope="col" class="ds-num">Duration</th>
+                    <th scope="col">Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-outcome="shipped">
+                    <td>run-1042</td>
+                    <td>Factory run ledger</td>
+                    <td>ship</td>
+                    <td class="ds-num">0/1</td>
+                    <td class="ds-num">4m 18s</td>
+                    <td><span class="ds-badge ds-badge--ok">Shipped</span></td>
+                  </tr>
+                  <tr data-outcome="repaired">
+                    <td>run-1041</td>
+                    <td>Billing usage table</td>
+                    <td>ship</td>
+                    <td class="ds-num">1/1</td>
+                    <td class="ds-num">7m 04s</td>
+                    <td><span class="ds-badge ds-badge--warn">Repaired</span></td>
+                  </tr>
+                  <tr data-outcome="shipped">
+                    <td>run-1040</td>
+                    <td>Member invite sheet</td>
+                    <td>ship</td>
+                    <td class="ds-num">0/1</td>
+                    <td class="ds-num">3m 52s</td>
+                    <td><span class="ds-badge ds-badge--ok">Shipped</span></td>
+                  </tr>
+                  <tr data-outcome="stopped">
+                    <td>run-1039</td>
+                    <td>Webhook delivery log</td>
+                    <td>handoff</td>
+                    <td class="ds-num">1/1</td>
+                    <td class="ds-num">9m 11s</td>
+                    <td><span class="ds-badge ds-badge--bad">Stopped</span></td>
+                  </tr>
+                  <tr data-outcome="shipped">
+                    <td>run-1038</td>
+                    <td>Workshop notes</td>
+                    <td>ship</td>
+                    <td class="ds-num">0/1</td>
+                    <td class="ds-num">3m 19s</td>
+                    <td><span class="ds-badge ds-badge--ok">Shipped</span></td>
+                  </tr>
+                  <tr data-outcome="repaired">
+                    <td>run-1037</td>
+                    <td>API keys panel</td>
+                    <td>ship</td>
+                    <td class="ds-num">1/1</td>
+                    <td class="ds-num">6m 45s</td>
+                    <td><span class="ds-badge ds-badge--warn">Repaired</span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="ds-empty" id="empty-state" hidden>No runs match this filter.</p>
+            </div>
+          </article>
+
+          <article class="ds-panel">
+            <div class="ds-panel-header">
+              <h2 class="ds-panel-title">7-day outcomes</h2>
+            </div>
+
+            <ol class="ds-bars" aria-label="Daily run outcomes">
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Mon</span>
+                <div class="ds-bar-track" aria-label="5 shipped, 1 repaired, 0 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 83%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 17%"></div>
+                </div>
+                <span class="ds-num">6 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Tue</span>
+                <div class="ds-bar-track" aria-label="6 shipped, 1 repaired, 1 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 75%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 12.5%"></div>
+                  <div class="ds-bar-fill--bad" style="width: 12.5%"></div>
+                </div>
+                <span class="ds-num">8 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Wed</span>
+                <div class="ds-bar-track" aria-label="4 shipped, 1 repaired, 0 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 80%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 20%"></div>
+                </div>
+                <span class="ds-num">5 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Thu</span>
+                <div class="ds-bar-track" aria-label="5 shipped, 1 repaired, 1 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 71%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 14.5%"></div>
+                  <div class="ds-bar-fill--bad" style="width: 14.5%"></div>
+                </div>
+                <span class="ds-num">7 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Fri</span>
+                <div class="ds-bar-track" aria-label="5 shipped, 1 repaired, 0 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 83%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 17%"></div>
+                </div>
+                <span class="ds-num">6 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Sat</span>
+                <div class="ds-bar-track" aria-label="3 shipped, 1 repaired, 0 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 75%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 25%"></div>
+                </div>
+                <span class="ds-num">4 runs</span>
+              </li>
+              <li class="ds-bar-row">
+                <span class="ds-bar-label">Sun</span>
+                <div class="ds-bar-track" aria-label="4 shipped, 1 repaired, 1 stopped">
+                  <div class="ds-bar-fill--ok" style="width: 67%"></div>
+                  <div class="ds-bar-fill--warn" style="width: 16.5%"></div>
+                  <div class="ds-bar-fill--bad" style="width: 16.5%"></div>
+                </div>
+                <span class="ds-num">6 runs</span>
+              </li>
+            </ol>
+
+            <div class="ds-legend">
+              <span class="ds-legend-item">
+                <span class="ds-swatch ds-swatch--ok" aria-hidden="true"></span>Shipped (32)
+              </span>
+              <span class="ds-legend-item">
+                <span class="ds-swatch ds-swatch--warn" aria-hidden="true"></span>Repaired (7)
+              </span>
+              <span class="ds-legend-item">
+                <span class="ds-swatch ds-swatch--bad" aria-hidden="true"></span>Stopped (3)
+              </span>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const filterButtons = Array.from(document.querySelectorAll("[data-filter]"));
+      const rows = Array.from(document.querySelectorAll("#runs-table tbody tr"));
+      const visibleCount = document.getElementById("visible-count");
+      const emptyState = document.getElementById("empty-state");
+      const exportButton = document.getElementById("export-csv");
+
+      for (const button of filterButtons) {
+        button.addEventListener("click", () => {
+          const target = button.getAttribute("data-filter");
+          let shown = 0;
+
+          for (const candidate of filterButtons) {
+            candidate.setAttribute("aria-pressed", String(candidate === button));
+          }
+
+          for (const row of rows) {
+            const match = target === "all" || row.getAttribute("data-outcome") === target;
+            row.hidden = !match;
+            if (match) shown += 1;
+          }
+
+          if (visibleCount) visibleCount.textContent = String(shown);
+          if (emptyState) emptyState.hidden = shown > 0;
+        });
+      }
+
+      if (exportButton) {
+        exportButton.addEventListener("click", () => {
+          const header = ["Run", "Screen", "Stage", "Repairs", "Duration", "Outcome"];
+          const visibleRows = rows
+            .filter((row) => !row.hidden)
+            .map((row) =>
+              Array.from(row.querySelectorAll("td")).map((cell) =>
+                `"${(cell.textContent ?? "").trim().replaceAll('"', '""')}"`,
+              ),
+            );
+          const csv = [header.join(","), ...visibleRows.map((cells) => cells.join(","))].join("\n");
+          const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "factory-run-ledger.csv";
+          link.click();
+          URL.revokeObjectURL(url);
+        });
+      }
+    </script>
+  </body>
+</html>

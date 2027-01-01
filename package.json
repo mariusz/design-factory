@@ -1,0 +1,31 @@
+{
+  "name": "open-design-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Build semi-automated design and build factories on the Open Factory framework.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "node --experimental-strip-types tools/lint.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "verify": "npm run lint && npm run typecheck && npm test",
+    "eval": "node --experimental-strip-types tools/evals/factory-eval.ts",
+    "frame-lint": "node --experimental-strip-types tools/canvas/frame-lint.ts",
+    "design-pick": "node --experimental-strip-types tools/canvas/design-pick.ts",
+    "validate-factory": "node --experimental-strip-types tools/factory/validate.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.21.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

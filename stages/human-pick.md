@@ -1,0 +1,1 @@
+Show the linted frames. Wait for a person's critique. Log their exact words. If they pick a frame, write and validate `specs/design-picks/<task>.yaml`. If they ask for changes, start a new round. An agent's recommendation is not a pick.

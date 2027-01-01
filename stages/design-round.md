@@ -1,0 +1,1 @@
+Read the feedback log, then look at the canvas. Draw three or four variants that differ in structure. A new color on the same layout is not a variant. Use new artboards. Do not edit earlier rounds. Write no product code.

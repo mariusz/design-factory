@@ -1,0 +1,44 @@
+:root {
+  /* Surfaces & ink */
+  --surface: #e7eef0;
+  --surface-raised: #f4f8f8;
+  --surface-sunken: #dce5e8;
+  --foreground: #1a2428;
+  --muted: #4d5c61;
+  --border: #c5d2d6;
+  --border-strong: #9fb1b7;
+
+  /* Accent & semantic status */
+  --accent: #1f6f6a;
+  --accent-soft: #d7eae8;
+  --accent-foreground: #f4f8f8;
+  --status-ok: #246b4c;
+  --status-ok-bg: #d9ede3;
+  --status-warn: #8a5a14;
+  --status-warn-bg: #f3e6cf;
+  --status-bad: #9c2f2f;
+  --status-bad-bg: #f5dddd;
+
+  /* Typography (two families only) */
+  --font-display: "Newsreader", serif;
+  --font-body: "Public Sans", sans-serif;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.25rem;
+  --font-size-xl: 1.75rem;
+  --font-size-display: 2.5rem;
+  --line-height-tight: 1.2;
+  --line-height-base: 1.5;
+
+  /* Spacing & radii */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --radius-sm: 0.25rem;
+  --radius: 0.5rem;
+  --radius-pill: 999px;
+}

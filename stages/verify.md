@@ -1,0 +1,1 @@
+Verify the reviewed snapshot without editing. Confirm the pick record's frame is still approved at that version. Run npm run verify. For UI, save browser evidence. Stop on stale or empty evidence or infrastructure failure.

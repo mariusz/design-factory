@@ -1,0 +1,37 @@
+# Pick record for the Factory run ledger dashboard proof-of-concept.
+canvasId: poc-dashboard-canvas
+frameId: dashboard-round-2b
+frameVersion: "2"
+approvalStatus: approved
+spec: specs/pages/dashboard.md
+tokens:
+  - --surface
+  - --surface-raised
+  - --surface-sunken
+  - --foreground
+  - --muted
+  - --border
+  - --border-strong
+  - --accent
+  - --accent-soft
+  - --accent-foreground
+  - --status-ok
+  - --status-ok-bg
+  - --status-warn
+  - --status-warn-bg
+  - --status-bad
+  - --status-bad-bg
+  - --font-display
+  - --font-body
+  - --font-size-xs
+  - --font-size-sm
+  - --font-size-base
+  - --font-size-lg
+  - --font-size-xl
+  - --font-size-display
+  - --radius
+  - --radius-pill
+  - --space-2
+  - --space-4
+  - --space-6
+pickedWords: "2B is clean and scannable. Keep the 4 KPI cards on top, split the runs table and 7-day outcome bars underneath, and drop any extra chrome."

@@ -1,0 +1,8 @@
+canvasId: example-canvas
+frameId: example-frame-2a
+frameVersion: "1"
+approvalStatus: draft
+spec: specs/pages/does-not-exist.md
+tokens:
+  - --not-a-token
+pickedWords: ""

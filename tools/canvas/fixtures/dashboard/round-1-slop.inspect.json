@@ -1,0 +1,19 @@
+{
+  "document": { "title": "Factory run ledger — Round 1 slop", "width": 1440, "height": 900, "htmlChars": 780 },
+  "design": {
+    "colors": ["#000000", "#ffffff", "#1f6f6a"],
+    "backgrounds": ["#000000", "#f4f8f8"],
+    "fonts": ["Inter, sans-serif"],
+    "fontSizes": ["16px", "40px"],
+    "radii": ["8px"],
+    "shadows": ["0 0 32px #1f6f6a"],
+    "cssVariables": {}
+  },
+  "elements": [],
+  "problems": [],
+  "problemCount": 0,
+  "version": "1",
+  "status": "Draft",
+  "statusCategory": "draft",
+  "approvalStatus": "draft"
+}

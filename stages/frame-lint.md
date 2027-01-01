@@ -1,0 +1,1 @@
+For every artboard in the round, save the frame HTML and inspect JSON. Run `node --experimental-strip-types tools/canvas/frame-lint.ts --html <frame.html> --inspect <inspect.json>`. Fix or drop frames with findings before a person sees the round. The lint does not judge composition.

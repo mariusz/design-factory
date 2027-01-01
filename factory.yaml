@@ -1,0 +1,119 @@
+schemaVersion: "0.2.0"
+name: open-design-factory
+description: Design rounds on a canvas, a human pick, then one-writer delivery with a single repair.
+
+codeForges:
+  - github
+
+repositories:
+  - owner: mariusz
+    name: open-design-factory
+
+mcpServers:
+  doop:
+    url: https://doop.design/mcp
+
+workerDefaults:
+  runner: linux-standard
+
+blueprint:
+  worker: foreman
+  start:
+    to: design-round
+  stages:
+    design-round:
+      worker: designer
+      outputs: Three or four structural frame variants, with canvas and frame ids.
+      prompt:
+        file: stages/design-round.md
+      to: frame-lint
+
+    frame-lint:
+      worker: designer
+      inputs: Frame HTML and inspect JSON for every artboard in the round.
+      outputs: Lint findings, and the frames that remain after dropping or fixing slop.
+      prompt:
+        file: stages/frame-lint.md
+      to:
+        - stage: design-round
+          when: Every remaining frame still has lint findings, so the round must be redrawn.
+        - stage: human-pick
+          when: At least one frame has no lint findings and can be shown.
+
+    human-pick:
+      worker: designer
+      inputs: The linted frames and the brief.
+      outputs: A validated pick record, or a critique that starts another round.
+      prompt:
+        file: stages/human-pick.md
+      gates:
+        pick:
+          prompt: Critique the round. Pick one frame to build, or send the round back with the changes you want.
+          outputs: "'pick' with the chosen frame and your words, or 'revise' with critique."
+      to:
+        - stage: design-round
+          when: The gate returned 'revise', or no frame was picked.
+        - stage: implement
+          when: The gate returned 'pick' and the pick record validates.
+
+    implement:
+      worker: writer
+      inputs: The pick record, the spec, and DESIGN.md.
+      outputs: A changed tree, snapshot id, and focused test evidence.
+      prompt:
+        file: stages/implement.md
+      to: review
+
+    review:
+      worker: reviewer
+      inputs: The pick record and the current snapshot.
+      outputs: ready, or changes with file, line, and fix.
+      prompt:
+        file: stages/review.md
+      to:
+        - stage: verify
+          when: Review is ready.
+        - stage: repair
+          when: Review asked for changes and no repair has been used yet.
+        - stage: handoff
+          when: Review asked for changes and the one repair is already spent.
+        - stage: human-pick
+          when: The approved frame was edited after the pick, so the pick is stale.
+
+    verify:
+      worker: verifier
+      inputs: The reviewed snapshot and the pick record.
+      outputs: verified, failed with a diagnostic, or blocked.
+      prompt:
+        file: stages/verify.md
+      to:
+        - stage: ship
+          when: Verification passed on the reviewed snapshot.
+        - stage: repair
+          when: Verification found a reproducible defect and no repair has been used yet.
+        - stage: handoff
+          when: Verification failed a second time, or evidence was stale, empty, or blocked by infrastructure.
+        - stage: human-pick
+          when: The approved frame version no longer matches the pick record.
+
+    repair:
+      worker: writer
+      inputs: The findings, the prior attempt, and the snapshot id.
+      outputs: A new tree on the same base and HEAD.
+      prompt:
+        file: stages/repair.md
+      to: review
+
+    ship:
+      worker: shipper
+      inputs: Verified snapshot and evidence summary.
+      outputs: Commit SHA and pull request URL.
+      prompt:
+        file: stages/ship.md
+      to: handoff
+
+    handoff:
+      worker: foreman
+      prompt:
+        file: stages/handoff.md
+      to: end

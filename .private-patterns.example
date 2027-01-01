@@ -1,0 +1,7 @@
+# Copy this file to .private-patterns. That local file is gitignored.
+# Put one literal string per line. Do not commit real identifiers.
+# These placeholders are fake.
+
+EXAMPLE_PRIVATE_CANVAS_ID
+example-private-host.invalid
+ExamplePrivateFontName

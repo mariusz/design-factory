@@ -1,0 +1,25 @@
+{
+  "document": { "title": "Clean frame", "width": 1440, "height": 900, "htmlChars": 700 },
+  "design": {
+    "colors": ["#1a2428", "#e7eef0"],
+    "backgrounds": ["#e7eef0"],
+    "fonts": ["\"Public Sans\", sans-serif", "\"Newsreader\", serif"],
+    "fontSizes": ["16px", "40px"],
+    "radii": ["8px"],
+    "shadows": [],
+    "cssVariables": {
+      "--surface": "#e7eef0",
+      "--foreground": "#1a2428",
+      "--font-body": "\"Public Sans\", sans-serif",
+      "--font-display": "\"Newsreader\", serif",
+      "--radius": "0.5rem"
+    }
+  },
+  "elements": [],
+  "problems": [],
+  "problemCount": 0,
+  "version": "1",
+  "status": "Draft",
+  "statusCategory": "draft",
+  "approvalStatus": "draft"
+}

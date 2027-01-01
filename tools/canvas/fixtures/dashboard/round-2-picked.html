@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Factory run ledger — Round 2B</title>
+    <style>
+      body {
+        background: var(--surface);
+        color: var(--foreground);
+        font-family: var(--font-body);
+        font-size: var(--font-size-base);
+      }
+      h1 {
+        font-family: var(--font-display);
+        font-size: var(--font-size-display);
+      }
+      .panel {
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: var(--space-4);
+      }
+      .badge-ok {
+        background: var(--status-ok-bg);
+        color: var(--status-ok);
+        border-radius: var(--radius-pill);
+      }
+      button {
+        background: var(--accent);
+        color: var(--accent-foreground);
+        border-radius: var(--radius);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Factory run ledger</h1>
+      <p>Last 7 days across canvas rounds, human picks, and one-repair delivery runs.</p>
+      <section class="panel">42 runs this week — 76.2% first-pass ship rate</section>
+      <span class="badge-ok">Shipped</span>
+      <button type="button">Export CSV</button>
+    </main>
+  </body>
+</html>

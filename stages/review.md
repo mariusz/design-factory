@@ -1,0 +1,1 @@
+Review the snapshot read-only against the pick record and the spec. Return ready, or changes with file, line, and fix. If the approved frame was edited after the pick, send the work back to the human gate.
