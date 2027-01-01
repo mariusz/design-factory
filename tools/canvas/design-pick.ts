@@ -103,7 +103,7 @@ function designPickFindings(record: z.infer<typeof loosePickSchema>, context: De
     if (!TOKEN_NAME_PATTERN.test(token)) {
       findings.push(`tokens: ${token} is not a CSS custom property name`);
     } else if (!defined.has(token)) {
-      findings.push(`tokens: ${token} is not defined in tokens.css`);
+      findings.push(`tokens: ${token} is not defined in design-system/tokens.css`);
     }
   }
 
@@ -166,7 +166,7 @@ function usage() {
 }
 
 function main() {
-  const tokensCss = readFileSync(path.join(ROOT, "tokens.css"), "utf8");
+  const tokensCss = readFileSync(path.join(ROOT, "design-system/tokens.css"), "utf8");
   const argument = process.argv[2];
 
   if (argument === undefined) {

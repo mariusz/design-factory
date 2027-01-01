@@ -118,7 +118,7 @@ describe("setup-design-system CLI", () => {
 
     const dir = copyRepo("ds-cli-bad-");
     try {
-      const beforeTokens = readFileSync(path.join(dir, "tokens.css"), "utf8");
+      const beforeTokens = readFileSync(path.join(dir, "design-system/tokens.css"), "utf8");
       const malformed = runSetup([
         "--source",
         "figma",
@@ -129,7 +129,7 @@ describe("setup-design-system CLI", () => {
         "--apply",
       ]);
       expect(malformed.status).toBe(1);
-      expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(beforeTokens);
+      expect(readFileSync(path.join(dir, "design-system/tokens.css"), "utf8")).toBe(beforeTokens);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

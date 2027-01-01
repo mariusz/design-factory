@@ -39,7 +39,7 @@ describe("factory proof-of-concept evals", () => {
       rmSync(path.join(dir, "design-system/components"), { recursive: true, force: true });
       mkdirSync(path.join(dir, "design-system/components/pill"), { recursive: true });
       writeFileSync(
-        path.join(dir, "tokens.css"),
+        path.join(dir, "design-system/tokens.css"),
         `:root {\n  --brand-accent: #1d4ed8;\n  --font-body: "Inter", sans-serif;\n}\n`,
       );
       writeFileSync(

@@ -256,7 +256,7 @@ export function validateDesignSystemComponents(
   }
 
   const slugSet = new Set(slugs);
-  const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
+  const tokensCss = readFileSync(path.join(root, "design-system/tokens.css"), "utf8");
   const validTokens = new Set(extractRootTokenMap(tokensCss).keys());
   const lintSources = loadFrameLintSources(root);
   const syntheticInspect = parseInspectFrame(
@@ -349,12 +349,12 @@ export function validateDesignSystemComponents(
           collectSpecTokens(spec, specTokens);
 
           if (!relaxedMarkup && specTokens.size === 0) {
-            findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
+            findings.push(`${prefix}/spec.yaml: must reference at least one design token from design-system/tokens.css`);
           }
 
           for (const token of specTokens) {
             if (!validTokens.has(token)) {
-              findings.push(`${prefix}/spec.yaml: token ${token} is not defined in tokens.css`);
+              findings.push(`${prefix}/spec.yaml: token ${token} is not defined in design-system/tokens.css`);
             }
           }
 
@@ -424,7 +424,6 @@ export function validateDesignSystemComponents(
                 continue;
               }
               const isStagedTarget =
-                normalizedTarget === "tokens.css" ||
                 normalizedTarget === "DESIGN.md" ||
                 normalizedTarget.startsWith("design-system/");
               const existsInTarget = isStagedTarget
@@ -449,11 +448,11 @@ export function validateDesignSystemComponents(
     if (css !== undefined && css.trim().length > 0) {
       const cssTokens = extractReferencedCssTokens(css);
       if (cssTokens.size === 0) {
-        findings.push(`${prefix}/component.css: must consume at least one token from tokens.css`);
+        findings.push(`${prefix}/component.css: must consume at least one token from design-system/tokens.css`);
       }
       for (const token of cssTokens) {
         if (!validTokens.has(token)) {
-          findings.push(`${prefix}/component.css: token ${token} is not defined in tokens.css`);
+          findings.push(`${prefix}/component.css: token ${token} is not defined in design-system/tokens.css`);
         }
       }
 

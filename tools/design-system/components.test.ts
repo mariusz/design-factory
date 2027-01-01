@@ -111,7 +111,7 @@ describe("design system component bundles", () => {
         readFileSync(path.join(root, "skills/unslop-ui/SKILL.md"), "utf8"),
       );
       writeFileSync(
-        path.join(dir, "tokens.css"),
+        path.join(dir, "design-system/tokens.css"),
         `:root {\n  --brand-bg: #ffffff;\n  --brand-fg: #111827;\n  --font-body: "Geist", sans-serif;\n}\n`,
       );
       writeFileSync(

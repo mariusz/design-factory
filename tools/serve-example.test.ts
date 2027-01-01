@@ -52,23 +52,23 @@ function sendInProcessRequest(reqPath: string, method = "GET"): ResponseResult {
 }
 
 describe("serve-example", () => {
-  it("serves /example/ with 200 HTML referencing ../tokens.css", () => {
+  it("serves /example/ with 200 HTML referencing ../design-system/tokens.css", () => {
     const res = sendInProcessRequest("/example/");
 
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
-    expect(res.body).toContain("../tokens.css");
+    expect(res.body).toContain("../design-system/tokens.css");
   });
 
-  it("serves /tokens.css, /design-system.css, and /example/dashboard.html with 200", () => {
-    const tokens = sendInProcessRequest("/tokens.css");
+  it("serves /design-system/tokens.css, /design-system/design-system.css, and /example/dashboard.html with 200", () => {
+    const tokens = sendInProcessRequest("/design-system/tokens.css");
     expect(tokens.status).toBe(200);
     expect(tokens.headers["content-type"]).toBe("text/css; charset=utf-8");
     expect(tokens.headers["x-content-type-options"]).toBe("nosniff");
     expect(tokens.body).toContain(":root");
 
-    const ds = sendInProcessRequest("/design-system.css");
+    const ds = sendInProcessRequest("/design-system/design-system.css");
     expect(ds.status).toBe(200);
     expect(ds.headers["content-type"]).toBe("text/css; charset=utf-8");
     expect(ds.body).toContain(".ds-panel");
@@ -76,7 +76,7 @@ describe("serve-example", () => {
     const dashboard = sendInProcessRequest("/example/dashboard.html");
     expect(dashboard.status).toBe(200);
     expect(dashboard.headers["content-type"]).toBe("text/html; charset=utf-8");
-    expect(dashboard.body).toContain("../design-system.css");
+    expect(dashboard.body).toContain("../design-system/design-system.css");
 
     const components = sendInProcessRequest("/design-system/components.html");
     expect(components.status).toBe(200);

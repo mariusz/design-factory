@@ -687,7 +687,7 @@ export async function loadStorybookDesignSystem(
     tokensRef = safeRefForPath(discoveredTokensPath, options.root);
   } else {
     warnings.push(
-      "No --tokens CSS or JSON file was provided or discovered for Storybook; existing tokens.css values will be preserved.",
+      "No --tokens CSS or JSON file was provided or discovered for Storybook; existing design-system/tokens.css values will be preserved.",
     );
   }
 

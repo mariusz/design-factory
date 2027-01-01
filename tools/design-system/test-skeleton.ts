@@ -502,7 +502,7 @@ function writeFixedSkeletonFiles(dir: string, includePicks: boolean): void {
     path.join(dir, "skills/unslop-ui/SKILL.md"),
     readFileSync(path.join(REPO_ROOT, "skills/unslop-ui/SKILL.md"), "utf8"),
   );
-  writeFileSync(path.join(dir, "tokens.css"), SKELETON_TOKENS_CSS);
+  writeFileSync(path.join(dir, "design-system/tokens.css"), SKELETON_TOKENS_CSS);
   writeFileSync(path.join(dir, "DESIGN.md"), SKELETON_DESIGN_MD);
   writeFileSync(path.join(dir, "design-system/README.md"), SKELETON_README);
 
@@ -553,7 +553,6 @@ export function createSkeletonWorkspace(
           rel.startsWith("design-system/") ||
           rel === "specs/design-picks" ||
           rel.startsWith("specs/design-picks/") ||
-          rel === "tokens.css" ||
           rel === "DESIGN.md"
         ) {
           return false;

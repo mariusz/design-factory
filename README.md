@@ -64,7 +64,7 @@ Run the proof-of-concept eval suite (exercises the data dashboard screen, design
 npm run eval
 ```
 
-Preview the example screens locally (binds to `127.0.0.1:4173` and serves `/example/dashboard.html`, `/example/`, `/tokens.css`, and `/design-system.css`):
+Preview the example screens locally (binds to `127.0.0.1:4173` and serves `/example/dashboard.html`, `/example/`, and `/design-system/` including `tokens.css` and `design-system.css`):
 
 ```sh
 node --experimental-strip-types tools/serve-example.ts
@@ -103,12 +103,12 @@ npm run setup-design-system -- --source storybook --storybook-dir <storybook-sta
 npm run setup-design-system -- --source library --package <pkg-name> [--apply]
 ```
 
-Onboarding writes non-secret provenance and library bindings to `design-system/source.yaml`, updates managed sections in `tokens.css` and `DESIGN.md`, and scaffolds valid Spectacular contracts in `design-system/components/`.
+Onboarding writes non-secret provenance and library bindings to `design-system/source.yaml`, updates managed sections in `design-system/tokens.css` and `DESIGN.md`, and scaffolds valid Spectacular contracts in `design-system/components/`.
 
 Or replace the example files manually:
 
-- [`tokens.css`](tokens.css) — the token source of truth
-- [`design-system.css`](design-system.css) & [`design-system/`](design-system/README.md) — base components and layout templates the design agent composes from
+- [`design-system/tokens.css`](design-system/tokens.css) — the token source of truth
+- [`design-system/design-system.css`](design-system/design-system.css) & [`design-system/`](design-system/README.md) — base components and layout templates the design agent composes from
 - [`DESIGN.md`](DESIGN.md) — allowed type families, guardrails, rejected looks
 - [`skills/unslop-ui/SKILL.md`](skills/unslop-ui/SKILL.md) — Quick searches the lint reads
 

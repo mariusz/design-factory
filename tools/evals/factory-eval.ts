@@ -86,7 +86,7 @@ function evalSlopFilterPassesRound2(root: string): EvalResult {
 }
 
 function evalPickRecordContract(root: string): EvalResult {
-  const tokensCss = read(root, "tokens.css");
+  const tokensCss = read(root, "design-system/tokens.css");
   const pickPath = path.join(root, "specs/design-picks/dashboard.yaml");
   const validFindings = validateDesignPickFile(pickPath, { root, tokensCss });
   const details: string[] = [...validFindings];
@@ -123,7 +123,7 @@ function evalPickRecordContract(root: string): EvalResult {
 function evalBuiltScreenCompliance(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
   const html = read(root, "example/dashboard.html");
-  const dsCss = read(root, "design-system.css");
+  const dsCss = read(root, "design-system/design-system.css");
   const pickYaml: unknown = parse(read(root, "specs/design-picks/dashboard.yaml"));
   const rawTokens =
     pickYaml !== null && typeof pickYaml === "object" && "tokens" in pickYaml
@@ -189,7 +189,7 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
 
 function evalBuiltScreenSpecContract(root: string): EvalResult {
   const html = read(root, "example/dashboard.html");
-  const dsCss = read(root, "design-system.css");
+  const dsCss = read(root, "design-system/design-system.css");
   const details: string[] = [];
 
   const h1Matches = [...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)];
@@ -199,8 +199,8 @@ function evalBuiltScreenSpecContract(root: string): EvalResult {
   if (!/<main\b/.test(html)) {
     details.push("missing <main> landmark");
   }
-  if (!html.includes('href="../tokens.css"') || !html.includes('href="../design-system.css"')) {
-    details.push("dashboard must link both ../tokens.css and ../design-system.css");
+  if (!html.includes('href="../design-system/tokens.css"') || !html.includes('href="../design-system/design-system.css"')) {
+    details.push("dashboard must link both ../design-system/tokens.css and ../design-system/design-system.css");
   }
 
   const kpiCount = [...html.matchAll(/class="ds-kpi-value"/g)].length;
@@ -320,7 +320,7 @@ function evalFactoryAndPrivacyGate(root: string): EvalResult {
 
 function evalDesignSystemKit(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
-  const dsCss = read(root, "design-system.css");
+  const dsCss = read(root, "design-system/design-system.css");
   const kitPages = [
     "design-system/components.html",
     "design-system/layouts/dashboard-split.html",

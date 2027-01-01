@@ -1,6 +1,6 @@
 # Design system
 
-This is a small example system for the factory skeleton. Replace it with your own tokens, type families, and rejected looks. The frame lint reads this file, `tokens.css`, and `skills/unslop-ui/SKILL.md` at runtime.
+This is a small example system for the factory skeleton. Replace it with your own tokens, type families, and rejected looks. The frame lint reads this file, `design-system/tokens.css`, and `skills/unslop-ui/SKILL.md` at runtime.
 
 ## North star
 
@@ -31,7 +31,7 @@ Two families only: Newsreader for display, Public Sans for body. Do not add Inte
 - No uppercase eyebrows (`01 //`).
 - Corners use `--radius`, `--radius-sm`, or `--radius-pill`. Borders are 1px hairlines with `--border` or `--border-strong`.
 - Hard-coded colors, sizes, and radii that already have a token must use the token.
-- Reusable screen primitives live in `design-system.css` and consume only tokens from `tokens.css`.
+- Reusable screen primitives live in `design-system/design-system.css` and consume only tokens from `design-system/tokens.css`.
 - Each base component lives in `design-system/components/<name>/` as `spec.yaml` (platform-neutral Spectacular component contract), `guidelines.yaml` (Spectacular usage rules), `component.html`, `component.css`, and `description.md`. Read `design-system/README.md` and the component `spec.yaml` / `guidelines.yaml` files before drawing or building.
 
 ## Rejected looks

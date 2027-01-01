@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -69,7 +70,12 @@ describe("repo lint", () => {
   it("keeps example placeholders out of every other tracked file", () => {
     const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
       .split("\n")
-      .filter((file) => file.length > 0 && file !== ".private-patterns.example");
+      .filter(
+        (file) =>
+          file.length > 0 &&
+          file !== ".private-patterns.example" &&
+          existsSync(path.join(root, file)),
+      );
 
     for (const pattern of loadExamplePatterns(root)) {
       for (const file of tracked) {

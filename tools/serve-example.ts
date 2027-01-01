@@ -57,14 +57,6 @@ function resolveContainedFile(candidate: string, allowedDir: string): string | n
 }
 
 function resolveRequestTarget(decodedPath: string, repoRoot: string): string | null {
-  if (decodedPath === "/tokens.css") {
-    return resolveContainedFile(path.join(repoRoot, "tokens.css"), repoRoot);
-  }
-
-  if (decodedPath === "/design-system.css") {
-    return resolveContainedFile(path.join(repoRoot, "design-system.css"), repoRoot);
-  }
-
   if (decodedPath === "/example/" || decodedPath === "/example/index.html") {
     const exampleDir = resolveContainedDir(path.join(repoRoot, "example"), repoRoot);
     if (!exampleDir) {
@@ -194,7 +186,7 @@ export function createExampleRequestHandler(
 }
 
 /**
- * Creates a hardened local-only static HTTP server that serves `/example/` and `/tokens.css`
+ * Creates a hardened local-only static HTTP server that serves `/example/` and `/design-system/`
  * from `root` while rejecting path traversal, non-allowlisted files, and non-GET/HEAD methods.
  */
 export function createExampleServer(root: string): Server {

@@ -60,7 +60,7 @@ describe("design system staged atomic emitter", () => {
   it("reports planned changes in dry-run without modifying any workspace files", () => {
     const dir = copyRepo("ds-emit-dry-");
     try {
-      const beforeTokens = readFileSync(path.join(dir, "tokens.css"), "utf8");
+      const beforeTokens = readFileSync(path.join(dir, "design-system/tokens.css"), "utf8");
       const beforeDesign = readFileSync(path.join(dir, "DESIGN.md"), "utf8");
 
       const plan = planDesignSystemEmit(dir, sampleConnectedIR);
@@ -74,7 +74,7 @@ describe("design system staged atomic emitter", () => {
       expect(plan.conflicts.join("\n")).toMatch(/#ffffff.*#000000/);
       expect(plan.conflicts.join("\n")).toMatch(/Inter/);
 
-      expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(beforeTokens);
+      expect(readFileSync(path.join(dir, "design-system/tokens.css"), "utf8")).toBe(beforeTokens);
       expect(readFileSync(path.join(dir, "DESIGN.md"), "utf8")).toBe(beforeDesign);
       expect(existsSync(path.join(dir, "design-system/source.yaml"))).toBe(false);
     } finally {
@@ -118,7 +118,7 @@ describe("design system staged atomic emitter", () => {
       expect(connected.applied).toBe(true);
       expect(existsSync(path.join(dir, "design-system/components/data-table"))).toBe(false);
       expect(existsSync(path.join(dir, "design-system/components/tag/spec.yaml"))).toBe(true);
-      expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toContain("--surface:");
+      expect(readFileSync(path.join(dir, "design-system/tokens.css"), "utf8")).toContain("--surface:");
 
       const figmaTokenRefresh: DesignSystemIR = {
         schemaVersion: "1",
@@ -169,7 +169,7 @@ describe("design system staged atomic emitter", () => {
     const dir = copyRepo("ds-emit-rollback-");
     try {
       writeFileSync(path.join(dir, ".private-patterns"), "SecretAcmeInternal\n");
-      const beforeTokens = readFileSync(path.join(dir, "tokens.css"), "utf8");
+      const beforeTokens = readFileSync(path.join(dir, "design-system/tokens.css"), "utf8");
 
       const badIR: DesignSystemIR = {
         ...sampleConnectedIR,
@@ -186,7 +186,7 @@ describe("design system staged atomic emitter", () => {
       const result = applyDesignSystemEmit(dir, badIR);
       expect(result.applied).toBe(false);
       expect(result.findings.join("\n")).toMatch(/private pattern/);
-      expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(beforeTokens);
+      expect(readFileSync(path.join(dir, "design-system/tokens.css"), "utf8")).toBe(beforeTokens);
       expect(existsSync(path.join(dir, "design-system/components/secret-card"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -406,7 +406,7 @@ describe("design system staged atomic emitter", () => {
       ).toThrow(/Cyclic CSS variable reference/);
 
       // Missing closing marker rejects instead of appending a duplicate managed block
-      writeFileSync(path.join(dir, "tokens.css"), `/* design-system:managed:start */\n:root { --a: #111; }\n`);
+      writeFileSync(path.join(dir, "design-system/tokens.css"), `/* design-system:managed:start */\n:root { --a: #111; }\n`);
       expect(() =>
         planDesignSystemEmit(dir, {
           ...sampleConnectedIR,
@@ -417,7 +417,7 @@ describe("design system staged atomic emitter", () => {
       ).toThrow(/Malformed managed markers/);
 
       // Lone README marker rejects instead of duplicating markers
-      writeFileSync(path.join(dir, "tokens.css"), `:root { --surface: #e7eef0; --brand-ink: #1a2428; }\n`);
+      writeFileSync(path.join(dir, "design-system/tokens.css"), `:root { --surface: #e7eef0; --brand-ink: #1a2428; }\n`);
       writeFileSync(
         path.join(dir, "design-system/README.md"),
         `# DS\n\n<!-- design-system:managed:start -->\n| Component | Folder | Category |\n| --- | --- | --- |\n`,

@@ -368,7 +368,7 @@ export function mergeDesignMd(
               conflicts.push(
                 `Adjusted DESIGN.md guardrail to allow ${allowed} (present in imported tokens) while keeping ${kept} rejected`,
               );
-              return `- Never use pure \`${kept}\`. Paint grounds with semantic tokens from \`tokens.css\`.`;
+              return `- Never use pure \`${kept}\`. Paint grounds with semantic tokens from \`design-system/tokens.css\`.`;
             }
 
             conflicts.push(
@@ -379,7 +379,7 @@ export function mergeDesignMd(
                 .filter(Boolean)
                 .join(" and ")}`,
             );
-            return "- Paint grounds and surfaces using semantic tokens from `tokens.css` rather than raw hex literals.";
+            return "- Paint grounds and surfaces using semantic tokens from `design-system/tokens.css` rather than raw hex literals.";
           }
           return line;
         })
@@ -931,18 +931,18 @@ function planDesignSystemEmitInternal(
   const nextScaffoldHashes: Record<string, string> = {};
   const preservedSpecSlugs = new Set<string>();
 
-  // 2. tokens.css
-  const existingTokens = readTracked("tokens.css") ?? "";
+  // 2. design-system/tokens.css
+  const existingTokens = readTracked("design-system/tokens.css") ?? "";
   const nextTokens = mergeTokensCss(existingTokens, ir);
   const tokensAssetError = validateAssetUrls(nextTokens);
   if (tokensAssetError !== null) {
-    throw new Error(`Refusing to stage tokens.css: ${tokensAssetError}`);
+    throw new Error(`Refusing to stage design-system/tokens.css: ${tokensAssetError}`);
   }
   if (hasActualTokenValues(ir)) {
     const mergedRootMap = extractRootTokenMap(nextTokens);
     validateTokenReferenceGraph(mergedRootMap, ir.modes ?? {});
   }
-  recordWrite("tokens.css", nextTokens);
+  recordWrite("design-system/tokens.css", nextTokens);
 
   // 3. DESIGN.md
   const existingDesignMd = readTracked("DESIGN.md") ?? "# Design system\n";
@@ -1215,7 +1215,7 @@ function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
   const stagedRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-stage-"));
 
   try {
-    for (const rel of ["tokens.css", "DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
+    for (const rel of ["DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
       const src = assertSafeRelativePath(root, rel);
       if (lstatOrNull(src) === null) continue;
       const dst = path.join(stagedRoot, rel);
@@ -1340,8 +1340,8 @@ export function applyDesignSystemEmit(
 
   try {
     const componentFindings = validateDesignSystemComponents(stagedRoot, { repoRoot: root });
-    const stagedTokensCss = existsSync(path.join(stagedRoot, "tokens.css"))
-      ? readFileSync(path.join(stagedRoot, "tokens.css"), "utf8")
+    const stagedTokensCss = existsSync(path.join(stagedRoot, "design-system/tokens.css"))
+      ? readFileSync(path.join(stagedRoot, "design-system/tokens.css"), "utf8")
       : "";
     const pickFindings = validateDesignPickRecords(root, stagedTokensCss);
     const privatePatterns = loadPrivatePatterns(root);

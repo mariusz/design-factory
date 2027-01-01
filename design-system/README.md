@@ -8,7 +8,7 @@ The design agent, writer, and reviewer read these component bundles and layouts 
 - `component.css` — token-only CSS reference (zero raw hex values)
 - `description.md` — concise usage, state, and accessibility summary
 
-Validate every component bundle (Spectacular JSON Schema + `DSPEC` semantic rules, token coverage against `tokens.css`, and `frame-lint`) with:
+Validate every component bundle (Spectacular JSON Schema + `DSPEC` semantic rules, token coverage against `design-system/tokens.css`, and `frame-lint`) with:
 
 ```sh
 npm run validate-components

@@ -28,7 +28,7 @@ Check:
 - The page loads
 - The heading and main action are present
 - Layout holds at desktop and phone widths
-- Tokens from `tokens.css` are in use, not one-off values the pick record did not name
+- Tokens from `design-system/tokens.css` are in use, not one-off values the pick record did not name
 
 ## Evidence
 

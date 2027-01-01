@@ -10,7 +10,7 @@ import { isLocalSkeletonMode } from "../design-system/source.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const localSkeleton = isLocalSkeletonMode(root);
 
-const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
+const tokensCss = readFileSync(path.join(root, "design-system/tokens.css"), "utf8");
 
 const examplePath = path.join(root, "specs/design-picks/example.yaml");
 

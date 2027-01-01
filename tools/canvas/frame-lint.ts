@@ -91,7 +91,7 @@ export function allowedTypeFamilies(designMd: string) {
 export function loadFrameLintSources(root: string) {
   const designMd = readFileSync(path.join(root, "DESIGN.md"), "utf8");
   const unslopMd = readFileSync(path.join(root, "skills/unslop-ui/SKILL.md"), "utf8");
-  const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
+  const tokensCss = readFileSync(path.join(root, "design-system/tokens.css"), "utf8");
 
   return {
     designMd,
@@ -419,7 +419,7 @@ export function frameLintFindings(input: {
       findings.push(
         finding(
           "token",
-          "tokens.css",
+          "design-system/tokens.css",
           `hard-coded ${normalizedRaw} matches ${[...new Set(matched)].join(", ")}`,
         ),
       );
@@ -443,7 +443,7 @@ export function frameLintFindings(input: {
       findings.push(
         finding(
           "token",
-          "tokens.css",
+          "design-system/tokens.css",
           `hard-coded ${literal} matches ${[...new Set(matched)].join(", ")}`,
         ),
       );
