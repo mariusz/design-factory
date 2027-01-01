@@ -73,6 +73,15 @@ describe("design system token utilities", () => {
     expect(errors.join("\n")).toMatch(/CSS comment delimiter/);
   });
 
+  it("parses minified :root CSS where the final property omits a trailing semicolon and rejects newlines in values", () => {
+    const minified = `:root{--a:#fff;--b:#123456}[data-theme="dark"]{--b:#000}`;
+    const rootMap = extractRootTokenMap(minified);
+    expect(rootMap.get("--a")).toBe("#fff");
+    expect(rootMap.get("--b")).toBe("#123456");
+
+    expect(validateTokenValue("#fff\n--spoofed: #000")).toMatch(/newline/);
+  });
+
   it("validates mode names as lowercase kebab-case slugs", () => {
     expect(validateModeName("dark")).toBe(true);
     expect(validateModeName("high-contrast")).toBe(true);

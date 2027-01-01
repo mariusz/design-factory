@@ -27,7 +27,15 @@ const CSS_END = "/* design-system:managed:end */";
 const MD_START = "<!-- design-system:managed:start -->";
 const MD_END = "<!-- design-system:managed:end -->";
 
-const GENERIC_FAMILIES = ["sans-serif", "serif", "system-ui", "ui-sans-serif"] as const;
+const GENERIC_FAMILIES = [
+  "sans-serif",
+  "serif",
+  "monospace",
+  "system-ui",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+] as const;
 
 export type EmitOptions = {
   readonly pruneOrphans?: boolean;
@@ -339,6 +347,10 @@ function buildDefaultDescription(component: IRComponent): string {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|");
+}
+
 function mergeDesignSystemReadme(
   existingReadme: string,
   componentRows: readonly { readonly slug: string; readonly title: string; readonly category: string }[],
@@ -350,7 +362,8 @@ function mergeDesignSystemReadme(
     "| Component | Folder | Category |",
     "| --- | --- | --- |",
     ...sorted.map(
-      (row) => `| ${row.title} | [\`components/${row.slug}/\`](components/${row.slug}/description.md) | ${row.category} |`,
+      (row) =>
+        `| ${escapeMarkdownCell(row.title)} | [\`components/${row.slug}/\`](components/${row.slug}/description.md) | ${escapeMarkdownCell(row.category)} |`,
     ),
   ];
 

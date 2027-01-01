@@ -63,22 +63,33 @@ function detectFramework(pkg: PackageJsonShape): string {
   return "web";
 }
 
+function resolveContainedPackageFile(pkgDir: string, relPath: string): string | undefined {
+  if (path.isAbsolute(relPath) || relPath.includes("..")) return undefined;
+  const candidate = path.resolve(pkgDir, relPath);
+  if (!existsSync(candidate) || !statSync(candidate).isFile()) return undefined;
+  const realPkg = realpathSync(pkgDir);
+  const realCandidate = realpathSync(candidate);
+  if (!realCandidate.startsWith(`${realPkg}${path.sep}`)) return undefined;
+  return realCandidate;
+}
+
 function discoverStylesheetEntry(pkgDir: string, pkg: PackageJsonShape): string | undefined {
-  if (typeof pkg.style === "string" && existsSync(path.join(pkgDir, pkg.style))) {
+  if (typeof pkg.style === "string" && resolveContainedPackageFile(pkgDir, pkg.style) !== undefined) {
     return pkg.style.replace(/^\.\//, "");
   }
 
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
       if (subpath.endsWith(".css") && typeof target === "string") {
-        const cleaned = target.replace(/^\.\//, "");
-        if (existsSync(path.join(pkgDir, cleaned))) return cleaned;
+        if (resolveContainedPackageFile(pkgDir, target) !== undefined) {
+          return target.replace(/^\.\//, "");
+        }
       }
     }
   }
 
   for (const fallback of ["tokens.css", "dist/tokens.css", "styles.css", "dist/styles.css"]) {
-    if (existsSync(path.join(pkgDir, fallback))) return fallback;
+    if (resolveContainedPackageFile(pkgDir, fallback) !== undefined) return fallback;
   }
 
   return undefined;
@@ -89,37 +100,29 @@ function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): string[] {
 
   for (const field of [pkg.types, pkg.typings]) {
     if (typeof field === "string") {
-      const candidate = path.join(pkgDir, field);
-      if (existsSync(candidate) && statSync(candidate).isFile()) {
-        entries.add(candidate);
-      }
+      const resolved = resolveContainedPackageFile(pkgDir, field);
+      if (resolved !== undefined) entries.add(resolved);
     }
   }
 
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     for (const target of Object.values(pkg.exports as Record<string, unknown>)) {
       if (typeof target === "string" && target.endsWith(".d.ts")) {
-        const candidate = path.join(pkgDir, target);
-        if (existsSync(candidate) && statSync(candidate).isFile()) {
-          entries.add(candidate);
-        }
+        const resolved = resolveContainedPackageFile(pkgDir, target);
+        if (resolved !== undefined) entries.add(resolved);
       } else if (target !== null && typeof target === "object") {
         const typesField = (target as { types?: unknown }).types;
         if (typeof typesField === "string") {
-          const candidate = path.join(pkgDir, typesField);
-          if (existsSync(candidate) && statSync(candidate).isFile()) {
-            entries.add(candidate);
-          }
+          const resolved = resolveContainedPackageFile(pkgDir, typesField);
+          if (resolved !== undefined) entries.add(resolved);
         }
       }
     }
   }
 
   for (const fallback of ["index.d.ts", "dist/index.d.ts"]) {
-    const candidate = path.join(pkgDir, fallback);
-    if (existsSync(candidate) && statSync(candidate).isFile()) {
-      entries.add(candidate);
-    }
+    const resolved = resolveContainedPackageFile(pkgDir, fallback);
+    if (resolved !== undefined) entries.add(resolved);
   }
 
   return [...entries];
@@ -276,6 +279,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg);
 
   let tokens: Record<string, string> = {};
+  let modes: Record<string, Record<string, string>> | undefined;
   let typeFamilies: string[] = [];
   let stylesheetRef: string | undefined;
 
@@ -297,6 +301,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       if (tokenFilePath.endsWith(".json")) {
         const parsed = parseFigmaPayloadToIR(JSON.parse(raw));
         tokens = parsed.tokens;
+        modes = parsed.modes;
         typeFamilies = parsed.typeFamilies;
       } else {
         const rootMap = extractRootTokenMap(raw);
@@ -373,6 +378,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       },
     },
     tokens,
+    ...(modes !== undefined ? { modes } : {}),
     typeFamilies,
     components,
   });

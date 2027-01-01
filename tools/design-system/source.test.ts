@@ -90,5 +90,34 @@ components:
     expect(
       sanitizeProvenanceUrl("https://user:pass@storybook.example.com/ui/?token=secret#docs"),
     ).toBe("https://storybook.example.com/ui");
+    expect(() => sanitizeProvenanceUrl("ftp://example.com/tokens")).toThrow(/Unsupported URL scheme/);
+  });
+
+  it("allows component slugs named token or password under library.components while rejecting non-HTTP URLs", () => {
+    const valid = parseDesignSystemSource(`
+schemaVersion: "1"
+mode: connected
+library:
+  package: "@acme/ui"
+  components:
+    token:
+      importPath: "@acme/ui"
+      exportName: Token
+    password:
+      importPath: "@acme/ui"
+      exportName: Password
+`);
+    expect(valid.library?.components?.token?.exportName).toBe("Token");
+    expect(valid.library?.components?.password?.exportName).toBe("Password");
+
+    expect(() =>
+      parseDesignSystemSource(`
+schemaVersion: "1"
+mode: imported
+components:
+  kind: storybook
+  ref: git+https://user:pass@github.com/org/repo?token=secret
+`),
+    ).toThrow(/http:\/\/ or https:\/\//);
   });
 });

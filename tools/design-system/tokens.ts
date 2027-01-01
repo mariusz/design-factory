@@ -2,11 +2,12 @@ export const TOKEN_NAME_PATTERN = /^--[a-z][\w-]*$/;
 
 export const MODE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const TOKEN_DEF_GLOBAL = /(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;]+);/g;
+const TOKEN_DEF_GLOBAL = /(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;{}]+?)(?:\s*;|\s*(?=[}]|$))/g;
 
 const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
 
 const UNSAFE_TOKEN_VALUE_PATTERNS: readonly { readonly pattern: RegExp; readonly label: string }[] = [
+  { pattern: /[\r\n]/, label: "newline" },
   { pattern: /;/, label: "semicolon" },
   { pattern: /[{}]/, label: "CSS brace" },
   { pattern: /\/\*|\*\//, label: "CSS comment delimiter" },

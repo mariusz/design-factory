@@ -20,6 +20,15 @@ const safeMarkdownTextSchema = z
     }
   });
 
+const safeSingleLineMarkdownSchema = safeMarkdownTextSchema.superRefine((value, ctx) => {
+  if (/[\r\n]/.test(value)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "single-line field must not contain newlines",
+    });
+  }
+});
+
 const safeTokenValueSchema = z
   .string()
   .trim()
@@ -51,10 +60,10 @@ const safeImportSpecifierSchema = z
         message: "importPath must be a package specifier or safe repo-relative path",
       });
     }
-    if (HTML_COMMENT_DELIMITER_PATTERN.test(value)) {
+    if (HTML_COMMENT_DELIMITER_PATTERN.test(value) || /[\r\n]/.test(value)) {
       ctx.addIssue({
         code: "custom",
-        message: "importPath must not contain HTML comment delimiters",
+        message: "importPath must not contain HTML comment delimiters or newlines",
       });
     }
   });
@@ -62,16 +71,16 @@ const safeImportSpecifierSchema = z
 const irComponentSchema = z
   .object({
     slug: z.string().regex(COMPONENT_SLUG_PATTERN),
-    title: safeMarkdownTextSchema,
+    title: safeSingleLineMarkdownSchema,
     description: safeMarkdownTextSchema.optional(),
-    category: safeMarkdownTextSchema.optional(),
+    category: safeSingleLineMarkdownSchema.optional(),
     role: z.string().trim().min(1).optional(),
-    variants: z.array(safeMarkdownTextSchema).optional(),
+    variants: z.array(safeSingleLineMarkdownSchema).optional(),
     tokenRefs: z.record(z.string().trim().min(1), tokenRefSchema).optional(),
     html: z.string().trim().min(1).optional(),
     css: z.string().trim().min(1).optional(),
     importPath: safeImportSpecifierSchema.optional(),
-    exportName: safeMarkdownTextSchema.optional(),
+    exportName: safeSingleLineMarkdownSchema.optional(),
   })
   .strict();
 
@@ -90,7 +99,7 @@ export const designSystemIRSchema = z
     source: sourceBlockSchema,
     tokens: tokenRecordSchema,
     modes: z.record(z.string().regex(MODE_NAME_PATTERN), tokenRecordSchema).optional(),
-    typeFamilies: z.array(safeMarkdownTextSchema),
+    typeFamilies: z.array(safeSingleLineMarkdownSchema),
     components: z.array(irComponentSchema),
     warnings: z.array(z.string().trim().min(1)).optional(),
   })

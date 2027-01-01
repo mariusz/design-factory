@@ -183,41 +183,51 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  if (!shouldApply) {
-    const plan = planDesignSystemEmit(targetRoot, ir, { pruneOrphans });
-    if (jsonOutput) {
-      console.log(JSON.stringify({ ok: true, applied: false, mode: ir.mode, plan: serializePlan(plan) }, null, 2));
-    } else {
-      console.log(formatPlanText(plan, false));
+  try {
+    if (!shouldApply) {
+      const plan = planDesignSystemEmit(targetRoot, ir, { pruneOrphans });
+      if (jsonOutput) {
+        console.log(JSON.stringify({ ok: true, applied: false, mode: ir.mode, plan: serializePlan(plan) }, null, 2));
+      } else {
+        console.log(formatPlanText(plan, false));
+      }
+      return;
     }
-    return;
-  }
 
-  const result = applyDesignSystemEmit(targetRoot, ir, { pruneOrphans });
-  if (!result.applied) {
+    const result = applyDesignSystemEmit(targetRoot, ir, { pruneOrphans });
+    if (!result.applied) {
+      if (jsonOutput) {
+        console.error(
+          JSON.stringify(
+            { ok: false, applied: false, findings: result.findings, plan: serializePlan(result.plan) },
+            null,
+            2,
+          ),
+        );
+      } else {
+        console.error("Staged validation failed; zero workspace files were modified:");
+        for (const finding of result.findings) {
+          console.error(`  - ${finding}`);
+        }
+      }
+      process.exit(1);
+    }
+
     if (jsonOutput) {
-      console.error(
-        JSON.stringify(
-          { ok: false, applied: false, findings: result.findings, plan: serializePlan(result.plan) },
-          null,
-          2,
-        ),
+      console.log(
+        JSON.stringify({ ok: true, applied: true, mode: ir.mode, plan: serializePlan(result.plan) }, null, 2),
       );
     } else {
-      console.error("Staged validation failed; zero workspace files were modified:");
-      for (const finding of result.findings) {
-        console.error(`  - ${finding}`);
-      }
+      console.log(formatPlanText(result.plan, true));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (jsonOutput) {
+      console.error(JSON.stringify({ ok: false, error: message }, null, 2));
+    } else {
+      console.error(`Error: ${message}`);
     }
     process.exit(1);
-  }
-
-  if (jsonOutput) {
-    console.log(
-      JSON.stringify({ ok: true, applied: true, mode: ir.mode, plan: serializePlan(result.plan) }, null, 2),
-    );
-  } else {
-    console.log(formatPlanText(result.plan, true));
   }
 }
 

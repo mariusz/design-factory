@@ -88,12 +88,17 @@ function extractFamiliesFromTokens(tokens: Readonly<Record<string, string>>): st
 
 function loadTokensFromFile(tokensPath: string): {
   readonly tokens: Record<string, string>;
+  readonly modes?: Record<string, Record<string, string>>;
   readonly typeFamilies: string[];
 } {
   const raw = readFileSync(tokensPath, "utf8");
   if (tokensPath.endsWith(".json")) {
     const ir = parseFigmaPayloadToIR(JSON.parse(raw));
-    return { tokens: ir.tokens, typeFamilies: ir.typeFamilies };
+    return {
+      tokens: ir.tokens,
+      ...(ir.modes !== undefined ? { modes: ir.modes } : {}),
+      typeFamilies: ir.typeFamilies,
+    };
   }
 
   const rootMap = extractRootTokenMap(raw);
@@ -179,8 +184,16 @@ export async function loadStorybookDesignSystem(
     componentRef = cleanBase;
     const fetchFn = options.fetchImpl ?? fetch;
 
+    const rawParsed = new URL(options.storybookUrl);
+    const authHeader =
+      rawParsed.username !== "" || rawParsed.password !== ""
+        ? `Basic ${Buffer.from(`${decodeURIComponent(rawParsed.username)}:${decodeURIComponent(rawParsed.password)}`).toString("base64")}`
+        : undefined;
+
     const buildManifestUrl = (fileName: "index.json" | "stories.json") => {
       const parsed = new URL(options.storybookUrl!);
+      parsed.username = "";
+      parsed.password = "";
       parsed.pathname = `${parsed.pathname.replace(/\/+$/, "")}/${fileName}`;
       parsed.hash = "";
       return parsed.toString();
@@ -188,7 +201,10 @@ export async function loadStorybookDesignSystem(
 
     const fetchManifest = async (fileName: "index.json" | "stories.json") => {
       try {
-        return await fetchFn(buildManifestUrl(fileName));
+        return await fetchFn(
+          buildManifestUrl(fileName),
+          authHeader !== undefined ? { headers: { Authorization: authHeader } } : undefined,
+        );
       } catch {
         throw new Error(
           `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
@@ -256,12 +272,14 @@ export async function loadStorybookDesignSystem(
 
   const warnings: string[] = [];
   let tokens: Record<string, string> = {};
+  let modes: Record<string, Record<string, string>> | undefined;
   let typeFamilies: string[] = [];
   let tokensRef: string | undefined;
 
   if (discoveredTokensPath !== undefined) {
     const loaded = loadTokensFromFile(discoveredTokensPath);
     tokens = loaded.tokens;
+    modes = loaded.modes;
     typeFamilies = loaded.typeFamilies;
     tokensRef = safeRefForPath(discoveredTokensPath, options.root);
   } else {
@@ -270,14 +288,21 @@ export async function loadStorybookDesignSystem(
     );
   }
 
+  if (components.length === 0 && Object.keys(tokens).length === 0) {
+    throw new Error(
+      `Storybook manifest at ${componentRef} contained no component stories and no tokens were provided. Pass a Storybook with non-docs stories or provide --tokens <css-or-json>.`,
+    );
+  }
+
   return parseDesignSystemIR({
     schemaVersion: "1",
     mode: "imported",
     source: {
       ...(tokensRef !== undefined ? { tokens: { kind: "storybook", ref: tokensRef } } : {}),
-      components: { kind: "storybook", ref: componentRef },
+      ...(components.length > 0 ? { components: { kind: "storybook", ref: componentRef } } : {}),
     },
     tokens,
+    ...(modes !== undefined ? { modes } : {}),
     typeFamilies,
     components,
     ...(warnings.length > 0 ? { warnings } : {}),

@@ -78,5 +78,16 @@ describe("DesignSystemIR schema", () => {
         components: [],
       }),
     ).toThrow(/HTML comment delimiters/);
+
+    expect(() =>
+      parseDesignSystemIR({
+        schemaVersion: "1",
+        mode: "imported",
+        source: {},
+        tokens: { "--ok": "#123456" },
+        typeFamilies: ["Inter\n## Injected Heading"],
+        components: [],
+      }),
+    ).toThrow(/newlines/);
   });
 });

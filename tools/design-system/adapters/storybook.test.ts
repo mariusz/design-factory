@@ -50,11 +50,14 @@ describe("Storybook design system adapter", () => {
     expect(ir.components[0]?.variants).toEqual(["Danger", "Primary"]);
   });
 
-  it("fetches from a live URL, appends index.json to pathname, strips credentials/query params, and handles network errors", async () => {
+  it("fetches from a live URL using WHATWG-valid Request URLs, forwards Basic auth via header, strips provenance credentials, and rejects empty manifests", async () => {
     const indexText = readFileSync(path.join(sbFixtureDir, "index.json"), "utf8");
     const fetchedUrls: string[] = [];
-    const mockOk: typeof fetch = async (input) => {
-      fetchedUrls.push(String(input));
+    const authHeaders: (string | null)[] = [];
+    const mockOk: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      fetchedUrls.push(req.url);
+      authHeaders.push(req.headers.get("authorization"));
       return new Response(indexText, { status: 200 });
     };
 
@@ -63,10 +66,28 @@ describe("Storybook design system adapter", () => {
       fetchImpl: mockOk,
     });
 
-    expect(fetchedUrls).toEqual(["https://user:pass@storybook.example.com/ui/index.json?token=secret"]);
+    expect(fetchedUrls).toEqual(["https://storybook.example.com/ui/index.json?token=secret"]);
+    expect(authHeaders[0]).toMatch(/^Basic /);
     expect(ir.source.components?.ref).toBe("https://storybook.example.com/ui");
     expect(ir.tokens).toEqual({});
     expect(ir.warnings?.join("\n")).toMatch(/No --tokens/);
+
+    const mockDocsOnly: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "intro--docs": { id: "intro--docs", name: "Docs", title: "Intro", type: "docs" },
+          },
+        }),
+        { status: 200 },
+      );
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://storybook.example.com/ui",
+        fetchImpl: mockDocsOnly,
+      }),
+    ).rejects.toThrow(/no component stories and no tokens/);
 
     const mock401: typeof fetch = async () => new Response("Unauthorized", { status: 401 });
     await expect(

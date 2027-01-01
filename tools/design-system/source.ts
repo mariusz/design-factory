@@ -22,12 +22,21 @@ const ABSOLUTE_HOST_PATH_PATTERN = /^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/;
 
 const COMPONENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+const URI_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
 
+function isAuthorityUri(value: string): boolean {
+  return URI_SCHEME_PATTERN.test(value);
+}
+
 export function sanitizeProvenanceUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported URL scheme "${parsed.protocol}"; expected http: or https:`);
+  }
   parsed.username = "";
   parsed.password = "";
   parsed.search = "";
@@ -36,7 +45,14 @@ export function sanitizeProvenanceUrl(rawUrl: string): string {
 }
 
 function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, fieldPath: string): void {
-  if (isHttpUrl(value)) {
+  if (isAuthorityUri(value)) {
+    if (!isHttpUrl(value)) {
+      ctx.addIssue({
+        code: "custom",
+        message: `${fieldPath} must use http:// or https:// when specifying a URL`,
+      });
+      return;
+    }
     try {
       const parsed = new URL(value);
       if (parsed.username !== "" || parsed.password !== "") {
@@ -87,8 +103,11 @@ function assertNoForbiddenSecretKeys(
 
   if (value === null || typeof value !== "object") return;
 
+  const isLibraryComponentsMap =
+    currentPath.length === 2 && currentPath[0] === "library" && currentPath[1] === "components";
+
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
+    if (!isLibraryComponentsMap && FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
       ctx.addIssue({
         code: "custom",
         path: [...currentPath, key],
@@ -110,7 +129,7 @@ const safeRepoPathSchema = z
   .trim()
   .min(1)
   .superRefine((value, ctx) => {
-    if (isHttpUrl(value)) {
+    if (isAuthorityUri(value)) {
       ctx.addIssue({ code: "custom", message: "path must be repo-relative, not a URL" });
       return;
     }

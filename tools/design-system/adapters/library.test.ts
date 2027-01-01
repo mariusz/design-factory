@@ -74,6 +74,17 @@ describe("Connected library design system adapter", () => {
       expect(() =>
         loadConnectedLibraryDesignSystem({ root: dir, libraryPath: "empty-lib" }),
       ).toThrow(/--components/);
+
+      // package.json traversal entries must be ignored instead of escaping pkgDir
+      const traversalLib = path.join(dir, "traversal-lib");
+      mkdirSync(traversalLib, { recursive: true });
+      writeFileSync(
+        path.join(traversalLib, "package.json"),
+        JSON.stringify({ name: "traversal-lib", style: "../../tokens.css", types: "../../index.d.ts" }),
+      );
+      expect(() =>
+        loadConnectedLibraryDesignSystem({ root: dir, libraryPath: "traversal-lib" }),
+      ).toThrow(/--components/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
