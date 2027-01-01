@@ -50,7 +50,7 @@ describe("Storybook design system adapter", () => {
     expect(ir.components[0]?.variants).toEqual(["Danger", "Primary"]);
   });
 
-  it("fetches from a live URL using WHATWG-valid Request URLs, forwards Basic auth via header, strips provenance credentials, and rejects empty manifests", async () => {
+  it("fetches from an HTTPS live URL with env auth, rejects embedded URL credentials/SSRF/insecure HTTP, and rejects empty manifests", async () => {
     const indexText = readFileSync(path.join(sbFixtureDir, "index.json"), "utf8");
     const fetchedUrls: string[] = [];
     const authHeaders: (string | null)[] = [];
@@ -62,15 +62,37 @@ describe("Storybook design system adapter", () => {
     };
 
     const ir = await loadStorybookDesignSystem({
-      storybookUrl: "https://user:pass@storybook.example.com/ui/?token=secret#docs",
+      storybookUrl: "https://storybook.example.com/ui/?ignored=1#docs",
+      env: { STORYBOOK_TOKEN: "sb_env_token" },
       fetchImpl: mockOk,
     });
 
-    expect(fetchedUrls).toEqual(["https://storybook.example.com/ui/index.json?token=secret"]);
-    expect(authHeaders[0]).toMatch(/^Basic /);
+    expect(fetchedUrls).toEqual(["https://storybook.example.com/ui/index.json"]);
+    expect(authHeaders[0]).toBe("Bearer sb_env_token");
     expect(ir.source.components?.ref).toBe("https://storybook.example.com/ui");
     expect(ir.tokens).toEqual({});
     expect(ir.warnings?.join("\n")).toMatch(/No --tokens/);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://user:pass@storybook.example.com/ui",
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/Refusing embedded credentials/);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "http://storybook.example.com/ui",
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/Refusing insecure HTTP/);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://169.254.169.254/latest",
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/private or reserved/);
 
     const mockDocsOnly: typeof fetch = async () =>
       new Response(
@@ -92,17 +114,17 @@ describe("Storybook design system adapter", () => {
     const mock401: typeof fetch = async () => new Response("Unauthorized", { status: 401 });
     await expect(
       loadStorybookDesignSystem({
-        storybookUrl: "https://user:pass@storybook.example.com/ui?token=secret",
+        storybookUrl: "https://storybook.example.com/ui",
         fetchImpl: mock401,
       }),
     ).rejects.toThrow(/npx storybook index/);
 
     const mockNetworkError: typeof fetch = async () => {
-      throw new TypeError("fetch failed: ECONNREFUSED https://user:pass@storybook.example.com");
+      throw new TypeError("fetch failed: ECONNREFUSED");
     };
     await expect(
       loadStorybookDesignSystem({
-        storybookUrl: "https://user:pass@storybook.example.com/ui?token=secret",
+        storybookUrl: "https://storybook.example.com/ui",
         fetchImpl: mockNetworkError,
       }),
     ).rejects.toThrow(/^Network error fetching Storybook manifest from https:\/\/storybook\.example\.com\/ui\./);

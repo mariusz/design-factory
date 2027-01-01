@@ -165,6 +165,8 @@ export function createExampleRequestHandler(
       "Content-Type": contentType,
       "Content-Length": body.byteLength,
       "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy":
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       "Cache-Control": "no-store",
     });
 

@@ -18,6 +18,42 @@ type RawTokenEntry = {
   readonly value: string;
 };
 
+const MAX_DTCG_DEPTH = 32;
+const MAX_DTCG_TOKENS = 5000;
+const MAX_REMOTE_JSON_BYTES = 10 * 1024 * 1024;
+const REMOTE_FETCH_TIMEOUT_MS = 15_000;
+
+async function readBoundedJsonResponse(response: Response, label: string): Promise<unknown> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && Number(contentLength) > MAX_REMOTE_JSON_BYTES) {
+    throw new Error(`${label} response exceeds maximum allowed size (${MAX_REMOTE_JSON_BYTES} bytes)`);
+  }
+
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_REMOTE_JSON_BYTES) {
+      throw new Error(`${label} response exceeds maximum allowed size (${MAX_REMOTE_JSON_BYTES} bytes)`);
+    }
+    return JSON.parse(text);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_REMOTE_JSON_BYTES) {
+      await reader.cancel();
+      throw new Error(`${label} response exceeds maximum allowed size (${MAX_REMOTE_JSON_BYTES} bytes)`);
+    }
+    chunks.push(value);
+  }
+
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
 const FONT_KEY_HINT = /font[-_ /]?family|font[-_/ ](?:display|body|sans|serif|mono)/i;
 
 const GENERIC_FONT_NAMES = new Set([
@@ -76,18 +112,32 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
     if (typeof record.value === "number" && typeof record.unit === "string") {
       return `${record.value}${record.unit}`;
     }
-    // W3C DTCG 2025.10 Color object: { colorSpace, components: [r, g, b], alpha?, hex? }
+    // W3C DTCG 2025.10 Color object: { colorSpace, components: [c1, c2, c3], alpha?, hex? }
     if (Array.isArray(record.components) && record.components.length >= 3) {
-      const [r, g, b] = record.components;
+      const [c1, c2, c3] = record.components;
       const alpha = typeof record.alpha === "number" ? record.alpha : 1;
-      if (typeof r === "number" && typeof g === "number" && typeof b === "number") {
-        if (alpha < 0.999) {
-          return rgbaToCss({ r, g, b, a: alpha });
+      const colorSpace = typeof record.colorSpace === "string" ? record.colorSpace.toLowerCase() : "srgb";
+      if (typeof c1 === "number" && typeof c2 === "number" && typeof c3 === "number") {
+        const alphaSuffix = alpha < 0.999 ? ` / ${Number(alpha.toFixed(3))}` : "";
+        if (colorSpace === "srgb") {
+          if (alpha < 0.999) {
+            return rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
+          }
+          return typeof record.hex === "string" ? record.hex : rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
         }
-        if (typeof record.hex === "string") {
+        if (colorSpace === "oklch" || colorSpace === "oklab" || colorSpace === "lab" || colorSpace === "lch") {
+          return `${colorSpace}(${c1} ${c2} ${c3}${alphaSuffix})`;
+        }
+        if (colorSpace === "display-p3" || colorSpace === "a98-rgb" || colorSpace === "prophoto-rgb" || colorSpace === "rec2020" || colorSpace === "srgb-linear") {
+          return `color(${colorSpace} ${c1} ${c2} ${c3}${alphaSuffix})`;
+        }
+        if (colorSpace === "hsl") {
+          return `hsl(${c1} ${c2}% ${c3}%${alphaSuffix})`;
+        }
+        if (alpha >= 0.999 && typeof record.hex === "string") {
           return record.hex;
         }
-        return rgbaToCss({ r, g, b, a: alpha });
+        throw new Error(`Unsupported DTCG colorSpace "${colorSpace}"`);
       }
     }
     if (typeof record.hex === "string") {
@@ -104,10 +154,17 @@ function collectDtcgTokens(
   inheritedType: string | undefined,
   entries: RawTokenEntry[],
   fontFamilies: Set<string>,
+  depth = 0,
 ): void {
+  if (depth > MAX_DTCG_DEPTH) {
+    throw new Error(`DTCG token tree exceeds maximum nesting depth (${MAX_DTCG_DEPTH})`);
+  }
   const groupType = typeof node.$type === "string" ? node.$type : inheritedType;
 
   if ("$value" in node) {
+    if (entries.length >= MAX_DTCG_TOKENS) {
+      throw new Error(`DTCG token count exceeds maximum supported limit (${MAX_DTCG_TOKENS})`);
+    }
     const rawName = prefix.join(".");
     const formatted = formatDtcgValue(node.$value, groupType);
     entries.push({ rawName, value: formatted });
@@ -129,6 +186,7 @@ function collectDtcgTokens(
         groupType,
         entries,
         fontFamilies,
+        depth + 1,
       );
     }
   }
@@ -170,8 +228,19 @@ function isFigmaVariablesPayload(payload: unknown): payload is {
   );
 }
 
+const DIMENSION_FLOAT_SCOPES = new Set([
+  "WIDTH_HEIGHT",
+  "GAP",
+  "CORNER_RADIUS",
+  "STROKE_FLOAT",
+  "FONT_SIZE",
+  "LETTER_SPACING",
+  "PARAGRAPH_SPACING",
+  "PARAGRAPH_INDENT",
+]);
 const UNITLESS_FLOAT_SCOPES = new Set(["OPACITY", "FONT_WEIGHT"]);
-const UNITLESS_FLOAT_NAME_HINT = /(?:opacity|weight|z[-_ ]?index|line[-_ ]?height|scale|ratio|order)/i;
+const UNITLESS_FLOAT_NAME_HINT =
+  /(?:^|[-_/ ])(?:opacity|weight|z[-_ ]?index|line[-_ ]?height|scale|ratio|order)(?:$|[-_/ ])/i;
 
 function formatFigmaVariableValue(
   rawValue: unknown,
@@ -196,9 +265,12 @@ function formatFigmaVariableValue(
 
   if (typeof rawValue === "number") {
     if (resolvedType === "FLOAT") {
+      const hasDimensionScope =
+        scopes !== undefined && scopes.some((s) => DIMENSION_FLOAT_SCOPES.has(s));
       const isUnitless =
-        (scopes !== undefined && scopes.some((s) => UNITLESS_FLOAT_SCOPES.has(s))) ||
-        UNITLESS_FLOAT_NAME_HINT.test(variableName);
+        !hasDimensionScope &&
+        ((scopes !== undefined && scopes.some((s) => UNITLESS_FLOAT_SCOPES.has(s))) ||
+          UNITLESS_FLOAT_NAME_HINT.test(variableName));
       return isUnitless ? String(rawValue) : `${rawValue}px`;
     }
     return String(rawValue);
@@ -438,6 +510,8 @@ export async function loadFigmaDesignSystem(options: FigmaAdapterOptions): Promi
     const fetchFn = options.fetchImpl ?? fetch;
     const url = `https://api.figma.com/v1/files/${encodeURIComponent(options.fileKey)}/variables/local`;
     const response = await fetchFn(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS),
       headers: {
         "X-Figma-Token": token,
       },
@@ -465,7 +539,7 @@ export async function loadFigmaDesignSystem(options: FigmaAdapterOptions): Promi
       throw new Error(`Figma API request failed with HTTP ${response.status}`);
     }
 
-    const payload: unknown = await response.json();
+    const payload = await readBoundedJsonResponse(response, "Figma API");
     return parseFigmaPayloadToIR(payload, {
       ref: `figma-file:${options.fileKey}`,
       ...(options.figmaMode !== undefined ? { figmaMode: options.figmaMode } : {}),

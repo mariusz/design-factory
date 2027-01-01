@@ -342,13 +342,15 @@ export function validateDesignSystemComponents(
             }
             for (const check of entry.checks ?? []) {
               if (check.to !== undefined) {
+                const normalizedTarget = path.posix.normalize(check.to.replace(/^\.\//, ""));
                 const isStagedTarget =
-                  check.to === "tokens.css" ||
-                  check.to === "DESIGN.md" ||
-                  check.to.startsWith("design-system/");
+                  normalizedTarget === "tokens.css" ||
+                  normalizedTarget === "DESIGN.md" ||
+                  normalizedTarget.startsWith("design-system/");
                 const existsInTarget = isStagedTarget
-                  ? existsSync(path.join(root, check.to))
-                  : existsSync(path.join(root, check.to)) || existsSync(path.join(checkRoot, check.to));
+                  ? existsSync(path.join(root, normalizedTarget))
+                  : existsSync(path.join(root, normalizedTarget)) ||
+                    existsSync(path.join(checkRoot, normalizedTarget));
                 if (!existsInTarget) {
                   findings.push(
                     `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,

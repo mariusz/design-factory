@@ -15,6 +15,11 @@ const UNSAFE_TOKEN_VALUE_PATTERNS: readonly { readonly pattern: RegExp; readonly
   { pattern: /[{}]/, label: "CSS brace" },
   { pattern: /\/\*|\*\//, label: "CSS comment delimiter" },
   { pattern: /@import\b/i, label: "@import directive" },
+  { pattern: /url\(\s*['"]?https?:\/\/[^)'"\s]*@/i, label: "credential-bearing url()" },
+  {
+    pattern: /url\(\s*['"]?https?:\/\/[^)'"\s]*[?&](?:token|key|api_?key|secret|auth|password)=/i,
+    label: "sensitive query parameter in url()",
+  },
 ];
 
 export function stripCssComments(css: string): string {
@@ -59,43 +64,35 @@ function stripNestedBlocks(body: string): string {
   return out;
 }
 
-/**
- * Extracts CSS custom properties scoped to top-level `:root` blocks so
- * secondary theme blocks (`[data-theme="dark"]`, `@media (...)`) and nested
- * CSS rules inside `:root` do not overwrite default light-mode values.
- * When `includeAnyCase` is true, also captures uppercase-leading external CSS
- * custom properties so callers can normalize them.
- */
-export function extractRootTokenMap(
-  tokensCss: string,
-  options: { readonly includeAnyCase?: boolean } = {},
-): Map<string, string> {
-  const clean = stripCssComments(tokensCss);
-  const rootBodies: string[] = [];
-
+function collectTopLevelRootBodies(css: string, rootBodies: string[]): void {
   let i = 0;
   let depth = 0;
   let selectorStart = 0;
 
-  while (i < clean.length) {
-    const ch = clean[i];
+  while (i < css.length) {
+    const ch = css[i];
     if (ch === "{") {
       if (depth === 0) {
-        const selector = clean.slice(selectorStart, i).trim();
-        const isTopLevelRoot = selector
-          .split(",")
-          .some((part) => part.trim() === ":root");
+        const selector = css.slice(selectorStart, i).trim();
         const blockStart = i + 1;
         depth = 1;
         i += 1;
-        while (i < clean.length && depth > 0) {
-          if (clean[i] === "{") depth += 1;
-          else if (clean[i] === "}") depth -= 1;
+        while (i < css.length && depth > 0) {
+          if (css[i] === "{") depth += 1;
+          else if (css[i] === "}") depth -= 1;
           i += 1;
         }
         const blockEnd = i - 1;
-        if (isTopLevelRoot && blockEnd >= blockStart) {
-          rootBodies.push(stripNestedBlocks(clean.slice(blockStart, blockEnd)));
+        if (blockEnd >= blockStart) {
+          const inner = css.slice(blockStart, blockEnd);
+          const isTopLevelRoot = selector
+            .split(",")
+            .some((part) => part.trim() === ":root");
+          if (isTopLevelRoot) {
+            rootBodies.push(stripNestedBlocks(inner));
+          } else if (/^@layer\b/i.test(selector)) {
+            collectTopLevelRootBodies(inner, rootBodies);
+          }
         }
         selectorStart = i;
         continue;
@@ -109,8 +106,24 @@ export function extractRootTokenMap(
     }
     i += 1;
   }
+}
 
-  const targets = rootBodies.length > 0 ? rootBodies : [clean];
+/**
+ * Extracts CSS custom properties scoped to top-level `:root` blocks (including
+ * unconditional `@layer` wrappers) so secondary theme blocks (`[data-theme="dark"]`,
+ * `@media (...)`) and nested CSS rules inside `:root` do not overwrite defaults.
+ * Falls back to bare declarations only when the CSS contains no selector blocks.
+ */
+export function extractRootTokenMap(
+  tokensCss: string,
+  options: { readonly includeAnyCase?: boolean } = {},
+): Map<string, string> {
+  const clean = stripCssComments(tokensCss);
+  const rootBodies: string[] = [];
+  collectTopLevelRootBodies(clean, rootBodies);
+
+  const hasAnyBlock = clean.includes("{");
+  const targets = rootBodies.length > 0 ? rootBodies : hasAnyBlock ? [] : [clean];
   const matcher = options.includeAnyCase ? ANY_CSS_CUSTOM_PROP_DEF : TOKEN_DEF_GLOBAL;
   const raw = new Map<string, string>();
 

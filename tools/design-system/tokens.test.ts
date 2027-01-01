@@ -88,6 +88,10 @@ describe("design system token utilities", () => {
 
     expect(validateTokenValue("#fff\n--spoofed: #000")).toMatch(/newline/);
     expect(validateTokenValue("#fff\0hidden")).toMatch(/NUL byte/);
+    expect(validateTokenValue("url(https://user:pass@cdn.example.com/font.woff2)")).toMatch(/credential-bearing/);
+
+    const layered = `@layer tokens { :root { --a: #111; } } [data-theme="dark"] { --a: #999; }`;
+    expect(extractRootTokenMap(layered).get("--a")).toBe("#111");
   });
 
   it("validates mode names as lowercase kebab-case slugs", () => {

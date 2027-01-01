@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 
+import { validateDesignPickRecords } from "../canvas/design-pick.ts";
 import { lintRepo, loadPrivatePatterns } from "../lint.ts";
 import { validateDesignSystemComponents } from "./components.ts";
 import type { DesignSystemIR, IRComponent } from "./ir.ts";
@@ -43,6 +45,7 @@ export type EmitOptions = {
 };
 
 export type EmitPlan = {
+  readonly mode: "local" | "imported" | "connected";
   readonly creates: readonly string[];
   readonly updates: readonly string[];
   readonly preserves: readonly string[];
@@ -61,6 +64,18 @@ export type EmitApplyResult = {
   readonly findings: readonly string[];
 };
 
+const BUNDLE_FILE_NAMES = new Set([
+  "spec.yaml",
+  "guidelines.yaml",
+  "description.md",
+  "component.html",
+  "component.css",
+]);
+
+function lstatOrNull(targetPath: string) {
+  return lstatSync(targetPath, { throwIfNoEntry: false }) ?? null;
+}
+
 function assertSafeRelativePath(root: string, relativePath: string): string {
   if (path.isAbsolute(relativePath) || relativePath.includes("..")) {
     throw new Error(`Unsafe target path: ${relativePath}`);
@@ -71,12 +86,13 @@ function assertSafeRelativePath(root: string, relativePath: string): string {
     throw new Error(`Path escapes workspace root: ${relativePath}`);
   }
 
-  // Reject any symlinked ancestor or target inside the workspace
+  // Reject any symlinked ancestor or target (including dangling symlinks)
   const segments = relativePath.split("/").filter((s) => s.length > 0);
   let cursor = resolvedRoot;
   for (const segment of segments) {
     cursor = path.join(cursor, segment);
-    if (existsSync(cursor) && lstatSync(cursor).isSymbolicLink()) {
+    const stat = lstatOrNull(cursor);
+    if (stat !== null && stat.isSymbolicLink()) {
       throw new Error(`Refusing to traverse or write through symlink: ${relativePath}`);
     }
   }
@@ -85,10 +101,12 @@ function assertSafeRelativePath(root: string, relativePath: string): string {
 }
 
 function assertNoSymlinksInTree(dirPath: string): void {
-  if (!existsSync(dirPath)) return;
-  if (lstatSync(dirPath).isSymbolicLink()) {
+  const stat = lstatOrNull(dirPath);
+  if (stat === null) return;
+  if (stat.isSymbolicLink()) {
     throw new Error(`Refusing to stage symlinked path: ${dirPath}`);
   }
+  if (!stat.isDirectory()) return;
   for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
     const full = path.join(dirPath, entry.name);
     if (entry.isSymbolicLink()) {
@@ -96,6 +114,20 @@ function assertNoSymlinksInTree(dirPath: string): void {
     }
     if (entry.isDirectory()) {
       assertNoSymlinksInTree(full);
+    }
+  }
+}
+
+function assertOwnedBundleDirForPruning(root: string, relDir: string): void {
+  const absDir = assertSafeRelativePath(root, relDir);
+  const stat = lstatOrNull(absDir);
+  if (stat === null || !stat.isDirectory()) return;
+
+  for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() || entry.isDirectory() || !BUNDLE_FILE_NAMES.has(entry.name)) {
+      throw new Error(
+        `Refusing to prune "${relDir}" because it contains unmanaged entry "${entry.name}". Remove it manually if intended.`,
+      );
     }
   }
 }
@@ -321,43 +353,48 @@ function buildComponentSpec(
   existingRawYaml?: string,
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
-    try {
-      const parsed = parse(existingRawYaml);
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const merged = structuredClone(parsed) as Record<string, unknown>;
-        merged.title = component.title;
-
-        if (component.tokenRefs !== undefined && Object.keys(component.tokenRefs).length > 0) {
-          const def = (merged.default ?? {}) as Record<string, unknown>;
-          const elements = (def.elements ?? {}) as Record<string, unknown>;
-          const rootEl = (elements.root ?? {}) as Record<string, unknown>;
-          const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
-          for (const [propName, ref] of Object.entries(component.tokenRefs)) {
-            styles[propName] = { $token: ref.token, $type: ref.type };
-          }
-          rootEl.styles = styles;
-          elements.root = rootEl;
-          def.elements = elements;
-          merged.default = def;
-        }
-
-        if (component.variants !== undefined && component.variants.length > 0) {
-          const props = (merged.props ?? {}) as Record<string, unknown>;
-          if (props.variant === undefined || typeof props.variant === "object") {
-            props.variant = {
-              type: "string",
-              default: component.variants[0],
-              enum: [...new Set(component.variants)],
-            };
-          }
-          merged.props = props;
-        }
-
-        return merged;
-      }
-    } catch {
-      // Fall through to fresh scaffold if existing YAML is unparseable
+    const parsed: unknown = parse(existingRawYaml);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`Existing spec.yaml for "${component.slug}" is malformed and cannot be safely merged`);
     }
+    const merged = structuredClone(parsed) as Record<string, unknown>;
+    merged.title = component.title;
+
+    const anatomy = (merged.anatomy ?? {}) as Record<string, unknown>;
+    const rootAnatomy = (anatomy.root ?? { type: "container" }) as Record<string, unknown>;
+    if (component.role !== undefined) {
+      rootAnatomy.role = component.role;
+    }
+    anatomy.root = rootAnatomy;
+    merged.anatomy = anatomy;
+
+    if (component.tokenRefs !== undefined) {
+      const def = (merged.default ?? {}) as Record<string, unknown>;
+      const elements = (def.elements ?? {}) as Record<string, unknown>;
+      const rootEl = (elements.root ?? {}) as Record<string, unknown>;
+      const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
+      for (const [propName, ref] of Object.entries(component.tokenRefs)) {
+        styles[propName] = { $token: ref.token, $type: ref.type };
+      }
+      rootEl.styles = styles;
+      elements.root = rootEl;
+      def.elements = elements;
+      merged.default = def;
+    }
+
+    if (component.variants !== undefined && component.variants.length > 0) {
+      const props = (merged.props ?? {}) as Record<string, unknown>;
+      if (props.variant === undefined || typeof props.variant === "object") {
+        props.variant = {
+          type: "string",
+          default: component.variants[0],
+          enum: [...new Set(component.variants)],
+        };
+      }
+      merged.props = props;
+    }
+
+    return merged;
   }
 
   const styles: Record<string, unknown> = {
@@ -605,6 +642,7 @@ export function planDesignSystemEmit(
       if (incomingSlugs.has(slug)) continue;
       const relDir = `design-system/components/${slug}`;
       if (options.pruneOrphans) {
+        assertOwnedBundleDirForPruning(root, relDir);
         deleteDirs.push(relDir);
         removals.push(relDir);
       } else {
@@ -650,6 +688,7 @@ export function planDesignSystemEmit(
   }
 
   return {
+    mode: nextSource.mode,
     creates: creates.sort(),
     updates: updates.sort(),
     preserves: preserves.sort(),
@@ -668,14 +707,14 @@ function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
 
   for (const rel of ["tokens.css", "DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
     const src = assertSafeRelativePath(root, rel);
-    if (!existsSync(src)) continue;
+    if (lstatOrNull(src) === null) continue;
     const dst = path.join(stagedRoot, rel);
     mkdirSync(path.dirname(dst), { recursive: true });
     cpSync(src, dst, { dereference: false });
   }
 
-  const dsDir = path.join(root, "design-system");
-  if (existsSync(dsDir)) {
+  const dsDir = assertSafeRelativePath(root, "design-system");
+  if (lstatOrNull(dsDir) !== null) {
     assertNoSymlinksInTree(dsDir);
     cpSync(dsDir, path.join(stagedRoot, "design-system"), { recursive: true, dereference: false });
   }
@@ -698,6 +737,18 @@ function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
   return stagedRoot;
 }
 
+function collectMissingParentDirs(root: string, relPath: string, createdDirs: string[]): void {
+  const segments = path.dirname(relPath).split("/").filter((s) => s.length > 0 && s !== ".");
+  let cursor = "";
+  for (const segment of segments) {
+    cursor = cursor.length > 0 ? `${cursor}/${segment}` : segment;
+    const abs = assertSafeRelativePath(root, cursor);
+    if (lstatOrNull(abs) === null && !createdDirs.includes(cursor)) {
+      createdDirs.push(cursor);
+    }
+  }
+}
+
 export function applyDesignSystemEmit(
   root: string,
   ir: DesignSystemIR,
@@ -706,27 +757,33 @@ export function applyDesignSystemEmit(
   const plan = planDesignSystemEmit(root, ir, options);
   const stagedRoot = stageWorkspaceForValidation(root, plan);
   const backupRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-backup-"));
+  let keepBackupOnRestoreFailure = false;
 
   try {
     const componentFindings = validateDesignSystemComponents(stagedRoot, { repoRoot: root });
+    const stagedTokensCss = existsSync(path.join(stagedRoot, "tokens.css"))
+      ? readFileSync(path.join(stagedRoot, "tokens.css"), "utf8")
+      : "";
+    const pickFindings = validateDesignPickRecords(root, stagedTokensCss);
     const privatePatterns = loadPrivatePatterns(root);
     const lintFindings = lintRepo(stagedRoot, {
       env: privatePatterns.length > 0 ? { PRIVATE_PATTERNS: privatePatterns.join(",") } : {},
     });
 
-    const findings = [...componentFindings, ...lintFindings];
+    const findings = [...componentFindings, ...pickFindings, ...lintFindings];
     if (findings.length > 0) {
       return { applied: false, plan, findings };
     }
 
-    // Back up every target scheduled for deletion or overwrite so any mid-commit I/O error rolls back cleanly
     const backedUpDirs: string[] = [];
     const backedUpFiles: string[] = [];
     const createdFiles: string[] = [];
+    const createdDirs: string[] = [];
 
     for (const relDir of plan.deleteDirs) {
+      assertOwnedBundleDirForPruning(root, relDir);
       const target = assertSafeRelativePath(root, relDir);
-      if (existsSync(target)) {
+      if (lstatOrNull(target) !== null) {
         const backup = path.join(backupRoot, relDir);
         mkdirSync(path.dirname(backup), { recursive: true });
         cpSync(target, backup, { recursive: true, dereference: false });
@@ -736,7 +793,7 @@ export function applyDesignSystemEmit(
 
     for (const relFile of [...plan.deleteFiles, ...plan.writes.keys()]) {
       const target = assertSafeRelativePath(root, relFile);
-      if (existsSync(target) && !backedUpFiles.includes(relFile)) {
+      if (lstatOrNull(target) !== null && !backedUpFiles.includes(relFile)) {
         const backup = path.join(backupRoot, relFile);
         mkdirSync(path.dirname(backup), { recursive: true });
         cpSync(target, backup, { dereference: false });
@@ -753,25 +810,54 @@ export function applyDesignSystemEmit(
       }
       for (const [relPath, content] of plan.writes) {
         const target = assertSafeRelativePath(root, relPath);
-        const existed = existsSync(target);
+        const existed = lstatOrNull(target) !== null;
+        collectMissingParentDirs(root, relPath, createdDirs);
+        if (!existed) createdFiles.push(relPath);
         mkdirSync(path.dirname(target), { recursive: true });
         writeFileSync(target, content, "utf8");
-        if (!existed) createdFiles.push(relPath);
       }
     } catch (commitError) {
+      const restoreErrors: string[] = [];
+
       for (const relPath of createdFiles) {
-        rmSync(path.join(root, relPath), { force: true });
+        try {
+          rmSync(assertSafeRelativePath(root, relPath), { force: true });
+        } catch (err) {
+          restoreErrors.push(`${relPath}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      for (const relDir of [...createdDirs].reverse()) {
+        try {
+          rmdirSync(assertSafeRelativePath(root, relDir));
+        } catch {
+          // Directory may still hold pre-existing files
+        }
       }
       for (const relDir of backedUpDirs) {
-        const target = path.join(root, relDir);
-        rmSync(target, { recursive: true, force: true });
-        mkdirSync(path.dirname(target), { recursive: true });
-        cpSync(path.join(backupRoot, relDir), target, { recursive: true, dereference: false });
+        try {
+          const target = assertSafeRelativePath(root, relDir);
+          rmSync(target, { recursive: true, force: true });
+          mkdirSync(path.dirname(target), { recursive: true });
+          cpSync(path.join(backupRoot, relDir), target, { recursive: true, dereference: false });
+        } catch (err) {
+          restoreErrors.push(`${relDir}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
       for (const relFile of backedUpFiles) {
-        const target = path.join(root, relFile);
-        mkdirSync(path.dirname(target), { recursive: true });
-        cpSync(path.join(backupRoot, relFile), target, { dereference: false });
+        try {
+          const target = assertSafeRelativePath(root, relFile);
+          mkdirSync(path.dirname(target), { recursive: true });
+          cpSync(path.join(backupRoot, relFile), target, { dereference: false });
+        } catch (err) {
+          restoreErrors.push(`${relFile}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      if (restoreErrors.length > 0) {
+        keepBackupOnRestoreFailure = true;
+        throw new Error(
+          `Commit failed and partial rollback encountered errors (backups retained at ${backupRoot}): ${restoreErrors.join("; ")}`,
+        );
       }
       throw commitError;
     }
@@ -779,6 +865,8 @@ export function applyDesignSystemEmit(
     return { applied: true, plan, findings: [] };
   } finally {
     rmSync(stagedRoot, { recursive: true, force: true });
-    rmSync(backupRoot, { recursive: true, force: true });
+    if (!keepBackupOnRestoreFailure) {
+      rmSync(backupRoot, { recursive: true, force: true });
+    }
   }
 }

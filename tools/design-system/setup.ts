@@ -203,7 +203,7 @@ async function main(): Promise<void> {
     if (!shouldApply) {
       const plan = planDesignSystemEmit(targetRoot, ir, { pruneOrphans });
       if (jsonOutput) {
-        console.log(JSON.stringify({ ok: true, applied: false, mode: ir.mode, plan: serializePlan(plan) }, null, 2));
+        console.log(JSON.stringify({ ok: true, applied: false, mode: plan.mode, plan: serializePlan(plan) }, null, 2));
       } else {
         console.log(formatPlanText(plan, false));
       }
@@ -231,7 +231,7 @@ async function main(): Promise<void> {
 
     if (jsonOutput) {
       console.log(
-        JSON.stringify({ ok: true, applied: true, mode: ir.mode, plan: serializePlan(result.plan) }, null, 2),
+        JSON.stringify({ ok: true, applied: true, mode: result.plan.mode, plan: serializePlan(result.plan) }, null, 2),
       );
     } else {
       console.log(formatPlanText(result.plan, true));

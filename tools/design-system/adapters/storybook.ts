@@ -12,8 +12,58 @@ export type StorybookAdapterOptions = {
   readonly storybookUrl?: string;
   readonly tokensPath?: string;
   readonly root?: string;
+  readonly env?: NodeJS.ProcessEnv;
   readonly fetchImpl?: typeof fetch;
 };
+
+const MAX_REMOTE_MANIFEST_BYTES = 10 * 1024 * 1024;
+const REMOTE_FETCH_TIMEOUT_MS = 15_000;
+
+function isPrivateOrReservedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (lower === "169.254.169.254" || lower === "metadata.google.internal") return true;
+  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^169\.254\./.test(lower)) return true;
+  if (/^172\.(?:1[6-9]|2\d|3[0-1])\./.test(lower)) return true;
+  if (/^0\./.test(lower) || lower === "0.0.0.0") return true;
+  if (/^(?:fc|fd|fe[89ab])/i.test(lower)) return true;
+  return false;
+}
+
+function isLocalDevHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "::1";
+}
+
+async function readBoundedManifestResponse(response: Response): Promise<unknown> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && Number(contentLength) > MAX_REMOTE_MANIFEST_BYTES) {
+    throw new Error(`Storybook manifest exceeds maximum allowed size (${MAX_REMOTE_MANIFEST_BYTES} bytes)`);
+  }
+
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_REMOTE_MANIFEST_BYTES) {
+      throw new Error(`Storybook manifest exceeds maximum allowed size (${MAX_REMOTE_MANIFEST_BYTES} bytes)`);
+    }
+    return JSON.parse(text);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_REMOTE_MANIFEST_BYTES) {
+      await reader.cancel();
+      throw new Error(`Storybook manifest exceeds maximum allowed size (${MAX_REMOTE_MANIFEST_BYTES} bytes)`);
+    }
+    chunks.push(value);
+  }
+
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
 
 const storyEntrySchema = z
   .object({
@@ -52,7 +102,7 @@ const GENERIC_FONTS = new Set([
 
 function sanitizeStoryImportPath(rawPath: string | undefined): string | undefined {
   if (rawPath === undefined) return undefined;
-  const trimmed = rawPath.trim();
+  const trimmed = rawPath.trim().split("?")[0]?.split("#")[0] ?? "";
   if (
     trimmed.length === 0 ||
     /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ||
@@ -210,30 +260,46 @@ export async function loadStorybookDesignSystem(
     }
   } else if (options.storybookUrl !== undefined) {
     const cleanBase = sanitizeProvenanceUrl(options.storybookUrl);
+    const rawParsed = new URL(options.storybookUrl);
+
+    if (rawParsed.username !== "" || rawParsed.password !== "") {
+      throw new Error(
+        "Refusing embedded credentials in --storybook-url. Pass authentication via STORYBOOK_AUTH_HEADER or STORYBOOK_TOKEN environment variables instead.",
+      );
+    }
+
+    if (rawParsed.protocol === "http:" && !isLocalDevHost(rawParsed.hostname)) {
+      throw new Error(
+        `Refusing insecure HTTP Storybook URL "${cleanBase}". Use https:// for remote Storybook instances (http:// is allowed only for localhost/127.0.0.1).`,
+      );
+    }
+
+    if (isPrivateOrReservedHost(rawParsed.hostname)) {
+      throw new Error(
+        `Refusing Storybook URL targeting private or reserved address "${rawParsed.hostname}".`,
+      );
+    }
+
     componentRef = cleanBase;
     const fetchFn = options.fetchImpl ?? fetch;
-
-    const rawParsed = new URL(options.storybookUrl);
+    const env = options.env ?? process.env;
     const authHeader =
-      rawParsed.username !== "" || rawParsed.password !== ""
-        ? `Basic ${Buffer.from(`${decodeURIComponent(rawParsed.username)}:${decodeURIComponent(rawParsed.password)}`).toString("base64")}`
-        : undefined;
+      env.STORYBOOK_AUTH_HEADER?.trim() ||
+      (env.STORYBOOK_TOKEN?.trim() ? `Bearer ${env.STORYBOOK_TOKEN.trim()}` : undefined);
 
     const buildManifestUrl = (fileName: "index.json" | "stories.json") => {
-      const parsed = new URL(options.storybookUrl!);
-      parsed.username = "";
-      parsed.password = "";
+      const parsed = new URL(cleanBase);
       parsed.pathname = `${parsed.pathname.replace(/\/+$/, "")}/${fileName}`;
-      parsed.hash = "";
       return parsed.toString();
     };
 
     const fetchManifest = async (fileName: "index.json" | "stories.json") => {
       try {
-        return await fetchFn(
-          buildManifestUrl(fileName),
-          authHeader !== undefined ? { headers: { Authorization: authHeader } } : undefined,
-        );
+        return await fetchFn(buildManifestUrl(fileName), {
+          redirect: "error",
+          signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS),
+          ...(authHeader !== undefined ? { headers: { Authorization: authHeader } } : {}),
+        });
       } catch {
         throw new Error(
           `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
@@ -252,7 +318,7 @@ export async function loadStorybookDesignSystem(
       );
     }
 
-    rawManifest = await response.json();
+    rawManifest = await readBoundedManifestResponse(response);
   } else {
     throw new Error("Storybook source requires either --storybook-dir <dir> or --storybook-url <url>");
   }

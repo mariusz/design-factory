@@ -89,5 +89,16 @@ describe("DesignSystemIR schema", () => {
         components: [],
       }),
     ).toThrow(/newlines/);
+
+    expect(() =>
+      parseDesignSystemIR({
+        schemaVersion: "1",
+        mode: "imported",
+        source: {},
+        tokens: { "--ok": "#123456" },
+        typeFamilies: [],
+        components: [{ slug: "card", title: "Card", html: "<script>alert(1)</script>" }],
+      }),
+    ).toThrow(/active script tags/);
   });
 });

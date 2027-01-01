@@ -35,13 +35,38 @@ const safeSingleLineMarkdownSchema = safeMarkdownTextSchema.superRefine((value, 
   }
 });
 
-const safeRawTextSchema = z
+const UNSAFE_HTML_PATTERN =
+  /<\s*(?:script|iframe|object|embed|applet|base|meta)\b|\bon[a-z]+\s*=|javascript\s*:/i;
+
+const safeRawHtmlSchema = z
   .string()
   .trim()
   .min(1)
   .superRefine((value, ctx) => {
     if (value.includes("\0")) {
-      ctx.addIssue({ code: "custom", message: "content must not contain NUL bytes" });
+      ctx.addIssue({ code: "custom", message: "html must not contain NUL bytes" });
+    }
+    if (UNSAFE_HTML_PATTERN.test(value)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "html must not contain active script tags, event handlers, or executable URLs",
+      });
+    }
+  });
+
+const safeRawCssSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (value.includes("\0")) {
+      ctx.addIssue({ code: "custom", message: "css must not contain NUL bytes" });
+    }
+    if (/@import\b/i.test(value) || /expression\s*\(/i.test(value)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "css must not contain @import or legacy expression() directives",
+      });
     }
   });
 
@@ -97,8 +122,8 @@ const irComponentSchema = z
     role: safeSingleLineMarkdownSchema.optional(),
     variants: z.array(safeSingleLineMarkdownSchema).optional(),
     tokenRefs: z.record(z.string().trim().min(1), tokenRefSchema).optional(),
-    html: safeRawTextSchema.optional(),
-    css: safeRawTextSchema.optional(),
+    html: safeRawHtmlSchema.optional(),
+    css: safeRawCssSchema.optional(),
     importPath: safeImportSpecifierSchema.optional(),
     exportName: safeSingleLineMarkdownSchema.optional(),
   })

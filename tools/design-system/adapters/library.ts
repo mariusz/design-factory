@@ -77,21 +77,22 @@ function discoverStylesheetEntry(
   pkgDir: string,
   pkg: PackageJsonShape,
 ): { readonly filePath: string; readonly publicSubpath: string } | undefined {
+  // Prefer public exports CSS subpaths over internal pkg.style paths
+  if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
+    for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
+      if (subpath.startsWith("./") && subpath.endsWith(".css") && typeof target === "string") {
+        const resolved = resolveContainedPackageFile(pkgDir, target);
+        if (resolved !== undefined) {
+          return { filePath: resolved, publicSubpath: subpath.slice(2) };
+        }
+      }
+    }
+  }
+
   if (typeof pkg.style === "string") {
     const resolved = resolveContainedPackageFile(pkgDir, pkg.style);
     if (resolved !== undefined) {
       return { filePath: resolved, publicSubpath: pkg.style.replace(/^\.\//, "") };
-    }
-  }
-
-  if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-    for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
-      if (subpath.endsWith(".css") && typeof target === "string") {
-        const resolved = resolveContainedPackageFile(pkgDir, target);
-        if (resolved !== undefined) {
-          return { filePath: resolved, publicSubpath: subpath.replace(/^\.\//, "") };
-        }
-      }
     }
   }
 
@@ -110,6 +111,37 @@ type DiscoveredTypeEntry = {
   readonly subpath?: string;
 };
 
+function collectExportTypes(
+  pkgDir: string,
+  target: unknown,
+  subpath: string | undefined,
+  byFile: Map<string, DiscoveredTypeEntry>,
+  depth = 0,
+): void {
+  if (depth > 4 || target === null || target === undefined) return;
+  if (typeof target === "string") {
+    if (target.endsWith(".d.ts") || target.endsWith(".d.mts") || target.endsWith(".d.cts")) {
+      const resolved = resolveContainedPackageFile(pkgDir, target);
+      if (resolved !== undefined && !byFile.has(resolved)) {
+        byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+      }
+    }
+    return;
+  }
+  if (typeof target === "object" && !Array.isArray(target)) {
+    for (const [key, value] of Object.entries(target as Record<string, unknown>)) {
+      if (key === "types" && typeof value === "string") {
+        const resolved = resolveContainedPackageFile(pkgDir, value);
+        if (resolved !== undefined && !byFile.has(resolved)) {
+          byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+        }
+      } else if (typeof value === "object" && value !== null) {
+        collectExportTypes(pkgDir, value, subpath, byFile, depth + 1);
+      }
+    }
+  }
+}
+
 function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): DiscoveredTypeEntry[] {
   const byFile = new Map<string, DiscoveredTypeEntry>();
 
@@ -121,21 +153,17 @@ function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): DiscoveredT
   }
 
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-    for (const [exportKey, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
-      const subpath = exportKey === "." ? undefined : exportKey.replace(/^\.\//, "");
-      if (typeof target === "string" && target.endsWith(".d.ts")) {
-        const resolved = resolveContainedPackageFile(pkgDir, target);
-        if (resolved !== undefined) {
-          byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
-        }
-      } else if (target !== null && typeof target === "object") {
-        const typesField = (target as { types?: unknown }).types;
-        if (typeof typesField === "string") {
-          const resolved = resolveContainedPackageFile(pkgDir, typesField);
-          if (resolved !== undefined) {
-            byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
-          }
-        }
+    const entries = Object.entries(pkg.exports as Record<string, unknown>);
+    const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
+
+    if (!hasSubpathKeys) {
+      // Top-level conditional exports map (e.g. { "types": "./dist/index.d.ts", "import": ... }) -> root subpath
+      collectExportTypes(pkgDir, pkg.exports, undefined, byFile);
+    } else {
+      for (const [exportKey, target] of entries) {
+        if (exportKey !== "." && !exportKey.startsWith("./")) continue;
+        const subpath = exportKey === "." ? undefined : exportKey.slice(2);
+        collectExportTypes(pkgDir, target, subpath, byFile);
       }
     }
   }
@@ -289,10 +317,11 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     throw new Error("Library source requires either --package <name> or --library-path <repo-relative-dir>");
   }
 
-  const pkgJsonPath = path.join(pkgDir, "package.json");
-  const pkg: PackageJsonShape = existsSync(pkgJsonPath)
-    ? (JSON.parse(readFileSync(pkgJsonPath, "utf8")) as PackageJsonShape)
-    : {};
+  const pkgJsonPath = resolveContainedPackageFile(pkgDir, "package.json");
+  const pkg: PackageJsonShape =
+    pkgJsonPath !== undefined
+      ? (JSON.parse(readFileSync(pkgJsonPath, "utf8")) as PackageJsonShape)
+      : {};
 
   if (libraryPackage === undefined && typeof pkg.name === "string" && pkg.name.trim().length > 0) {
     importSpecifier = pkg.name.trim();
