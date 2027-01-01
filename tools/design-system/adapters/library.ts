@@ -161,6 +161,13 @@ type DiscoveredTypeEntry = {
   readonly runtimePkgRelPath?: string;
 };
 
+const RUNTIME_FILE_PATTERN = /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/;
+const DECLARATION_FILE_PATTERN = /\.d\.[cm]?ts$/;
+
+function isRuntimeFilePath(filePath: string): boolean {
+  return RUNTIME_FILE_PATTERN.test(filePath) && !DECLARATION_FILE_PATTERN.test(filePath);
+}
+
 function resolveRuntimeRelForExport(
   pkgDir: string,
   target: unknown,
@@ -170,7 +177,7 @@ function resolveRuntimeRelForExport(
   const runtimeFile = extractConditionalExportFile(
     pkgDir,
     target,
-    (f) => /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/.test(f) && !/\.d\.[cm]?ts$/.test(f),
+    isRuntimeFilePath,
     ["import", "default", "require"],
   );
   if (runtimeFile !== undefined) {
@@ -178,9 +185,12 @@ function resolveRuntimeRelForExport(
   }
   if (fallbackDtsPath !== undefined) {
     const stem = fallbackDtsPath.replace(/\.d\.[cm]?ts$/, "");
-    for (const ext of [".js", ".mjs", ".cjs", ".ts", ".tsx"]) {
-      if (existsSync(`${stem}${ext}`) && statSync(`${stem}${ext}`).isFile()) {
-        return path.relative(realPkg, realpathSync(`${stem}${ext}`)).split(path.sep).join("/");
+    for (const ext of [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"]) {
+      const candidate = `${stem}${ext}`;
+      if (!existsSync(candidate) || !statSync(candidate).isFile()) continue;
+      const realCandidate = realpathSync(candidate);
+      if (realCandidate.startsWith(`${realPkg}${path.sep}`)) {
+        return path.relative(realPkg, realCandidate).split(path.sep).join("/");
       }
     }
   }
@@ -295,7 +305,7 @@ function discoverTypeEntries(
     resolveRuntimeRelForExport(pkgDir, rootExportTarget) ??
     (() => {
       for (const field of [pkg.module, pkg.main, "index.js", "dist/index.js"]) {
-        if (typeof field !== "string") continue;
+        if (typeof field !== "string" || !isRuntimeFilePath(field)) continue;
         const resolved = resolveContainedPackageFile(pkgDir, field);
         if (resolved !== undefined) {
           return path.relative(realPkg, resolved).split(path.sep).join("/");
@@ -541,6 +551,21 @@ function isExportedSymbolTypeOnly(
         if (resolved !== undefined) {
           return isExportedSymbolTypeOnly(resolved, localName, pkgDir, visited, depth + 1);
         }
+      } else {
+        if (typeOnlyNames.has(localName) && !valueNames.has(localName)) return true;
+        const localImported = importedValues.get(localName);
+        if (localImported !== undefined) {
+          const resolved = resolveRelativeDts(filePath, localImported.specifier, pkgDir);
+          if (resolved !== undefined) {
+            return isExportedSymbolTypeOnly(
+              resolved,
+              localImported.importedName,
+              pkgDir,
+              visited,
+              depth + 1,
+            );
+          }
+        }
       }
     }
   }
@@ -557,22 +582,68 @@ function isExportedSymbolTypeOnly(
   return false;
 }
 
+function stripBraceBlocksForTopLevel(source: string): string {
+  let out = "";
+  let depth = 0;
+  let quote: '"' | "'" | "`" | null = null;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i] ?? "";
+    if (quote !== null) {
+      if (depth === 0) out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        i += 1;
+        if (depth === 0) out += source[i] ?? "";
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      if (depth === 0) out += ch;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      if (depth === 1) out += "{";
+      continue;
+    }
+    if (ch === "}") {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) out += "}";
+      continue;
+    }
+    if (depth === 0) {
+      out += ch;
+    } else if (ch === "\n") {
+      out += "\n";
+    }
+  }
+  return out;
+}
+
 function scanDtsFile(
   filePath: string,
   pkgDir: string,
   depth: number,
   visited: Set<string>,
   symbols: Set<string>,
+  state: { truncated: boolean },
 ): void {
-  if (depth > 2 || visited.has(filePath)) return;
+  if (depth > 2) {
+    state.truncated = true;
+    return;
+  }
+  if (visited.has(filePath)) return;
   visited.add(filePath);
 
   const text = stripTsComments(readFileSync(filePath, "utf8"));
+  const topLevel = stripBraceBlocksForTopLevel(text);
   const { valueNames, typeOnlyNames, importedValues } = classifyDtsDeclarations(text);
 
-  // Direct value exports: export declare const/function/class Button
-  for (const match of text.matchAll(
-    /\bexport\s+(?:declare\s+)?(?:const|function|class|var|let)\s+([A-Z][A-Za-z0-9]*)\b/g,
+  // Direct top-level value exports only (excludes namespace/module members like `Button.Icon`)
+  for (const match of topLevel.matchAll(
+    /(?:^|\n)\s*export\s+(?:declare\s+)?(?:const|function|class|var|let)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     const name = match[1];
     if (name !== undefined && isPascalCaseComponentSymbol(name)) {
@@ -623,12 +694,12 @@ function scanDtsFile(
   }
 
   // Barrel re-exports: export * from "./components"
-  for (const match of text.matchAll(/\bexport\s+\*\s+from\s+["']([^"']+)["']/g)) {
+  for (const match of topLevel.matchAll(/(?:^|\n)\s*export\s+\*\s+from\s+["']([^"']+)["']/g)) {
     const specifier = match[1];
     if (specifier === undefined) continue;
     const resolved = resolveRelativeDts(filePath, specifier, pkgDir);
     if (resolved !== undefined) {
-      scanDtsFile(resolved, pkgDir, depth + 1, visited, symbols);
+      scanDtsFile(resolved, pkgDir, depth + 1, visited, symbols, state);
     }
   }
 }
@@ -650,7 +721,6 @@ function symbolToTitle(symbol: string): string {
 
 export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions): DesignSystemIR {
   let pkgDir: string;
-  let importSpecifier: string;
   let libraryPackage: string | undefined;
   let libraryRepoPath: string | undefined;
 
@@ -669,12 +739,10 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       );
     }
     pkgDir = realpathSync(candidate);
-    importSpecifier = options.packageName;
     libraryPackage = options.packageName;
   } else if (options.libraryPath !== undefined) {
     pkgDir = assertContainedPath(options.root, options.libraryPath, "--library-path");
     libraryRepoPath = options.libraryPath.replace(/^\.\//, "").replace(/\/$/, "");
-    importSpecifier = `./${libraryRepoPath}`;
   } else {
     throw new Error("Library source requires either --package <name> or --library-path <repo-relative-dir>");
   }
@@ -740,25 +808,29 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
 
   const discovery = discoverTypeEntries(pkgDir, pkg);
   const discoveredImports = new Map<string, string>();
+  const scanState = { truncated: false };
+  const hasExplicitExportsMap = pkg.exports !== undefined && pkg.exports !== null;
+
   for (const entry of discovery.entries) {
     const entrySymbols = new Set<string>();
-    scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols);
-    let entryImportPath: string | undefined;
-    if (libraryPackage !== undefined) {
-      entryImportPath =
-        entry.subpath !== undefined ? `${libraryPackage}/${entry.subpath}` : libraryPackage;
-    } else if (entry.runtimePkgRelPath !== undefined) {
-      entryImportPath = `./${libraryRepoPath}/${entry.runtimePkgRelPath}`;
-    }
+    scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols, scanState);
 
-    if (entryImportPath === undefined) {
-      if (entrySymbols.size > 0) {
+    // Require a resolvable runtime target for local libraries and for explicit package.json exports entries
+    if (entry.runtimePkgRelPath === undefined && (libraryRepoPath !== undefined || hasExplicitExportsMap)) {
+      if (entrySymbols.size > 0 && libraryRepoPath !== undefined) {
         throw new Error(
-          `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx) for exported components.`,
+          `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx/.jsx) for exported components.`,
         );
       }
       continue;
     }
+
+    const entryImportPath =
+      libraryPackage !== undefined
+        ? entry.subpath !== undefined
+          ? `${libraryPackage}/${entry.subpath}`
+          : libraryPackage
+        : `./${libraryRepoPath}/${entry.runtimePkgRelPath}`;
 
     for (const symbol of entrySymbols) {
       if (!discoveredImports.has(symbol)) {
@@ -825,7 +897,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     });
   }
 
-  const ref = libraryPackage ?? libraryRepoPath ?? importSpecifier;
+  const ref = libraryPackage ?? libraryRepoPath ?? "";
   const hasTokenData =
     Object.keys(tokens).length > 0 ||
     Object.values(modes ?? {}).some((modeMap) => Object.keys(modeMap).length > 0);
@@ -835,6 +907,8 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         ? { kind: "local" as const, ref: options.tokensPath.replace(/^\.\//, "") }
         : { kind: "library" as const, ref }
       : undefined;
+
+  const isExplicitList = options.components !== undefined && options.components.length > 0;
 
   return parseDesignSystemIR({
     schemaVersion: "1",
@@ -855,5 +929,6 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     ...(modes !== undefined ? { modes } : {}),
     typeFamilies,
     components,
+    ...(!isExplicitList && scanState.truncated ? { incompleteComponentDiscovery: true } : {}),
   });
 }

@@ -17,16 +17,16 @@ function copyRepo(prefix: string) {
 
 describe("Storybook design system adapter", () => {
   it("parses Storybook 8 index.json and auto-discovered tokens.css and emits a valid workspace", async () => {
-    const ir = await loadStorybookDesignSystem({ storybookDir: sbFixtureDir, root });
-
-    expect(ir.components.map((c) => c.slug)).toEqual(["alert-banner", "button"]);
-    const button = ir.components.find((c) => c.slug === "button");
-    expect(button?.variants).toEqual(["Ghost", "Primary"]);
-    expect(ir.tokens["--sb-accent"]).toBe("#0f766e");
-    expect(ir.typeFamilies).toEqual(["IBM Plex Sans"]);
-
     const dir = copyRepo("ds-sb-apply-");
     try {
+      const ir = await loadStorybookDesignSystem({ storybookDir: sbFixtureDir, root: dir });
+
+      expect(ir.components.map((c) => c.slug)).toEqual(["alert-banner", "button"]);
+      const button = ir.components.find((c) => c.slug === "button");
+      expect(button?.variants).toEqual(["Ghost", "Primary"]);
+      expect(ir.tokens["--sb-accent"]).toBe("#0f766e");
+      expect(ir.typeFamilies).toEqual(["IBM Plex Sans"]);
+
       const result = applyDesignSystemEmit(dir, ir);
       expect(result.findings).toEqual([]);
       expect(result.applied).toBe(true);
@@ -37,12 +37,17 @@ describe("Storybook design system adapter", () => {
   });
 
   it("parses legacy Storybook stories.json directly", async () => {
-    const ir = await loadStorybookDesignSystem({
-      storybookDir: path.join(sbFixtureDir, "stories.json"),
-      root,
-    });
-    expect(ir.components.map((c) => c.slug)).toEqual(["button"]);
-    expect(ir.components[0]?.variants).toEqual(["Danger", "Primary"]);
+    const dir = copyRepo("ds-sb-legacy-");
+    try {
+      const ir = await loadStorybookDesignSystem({
+        storybookDir: path.join(sbFixtureDir, "stories.json"),
+        root: dir,
+      });
+      expect(ir.components.map((c) => c.slug)).toEqual(["button"]);
+      expect(ir.components[0]?.variants).toEqual(["Danger", "Primary"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fetches from an HTTPS live URL with env auth, rejects embedded URL credentials/SSRF/insecure HTTP, and rejects empty manifests", async () => {
@@ -208,7 +213,20 @@ describe("Storybook design system adapter", () => {
         loadStorybookDesignSystem({ storybookDir: sbDir, tokensPath: emptyTokens, root: dir }),
       ).rejects.toThrow(/yielded no :root or mode tokens/);
 
-      // Distinct exact titles ("Forms/TextField" vs "Forms/Text Field") must not merge
+      // Distinct exact titles ("Forms/TextField" vs "Forms/Text Field") must not merge or hijack slugs across re-imports
+      writeFileSync(
+        path.join(sbDir, "index.json"),
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "forms-textfield--a": { id: "forms-textfield--a", name: "Default", title: "Forms/TextField", type: "story" },
+          },
+        }),
+      );
+      const tfFirst = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      expect(tfFirst.components.map((c) => c.slug)).toEqual(["text-field"]);
+      expect(applyDesignSystemEmit(dir, tfFirst).applied).toBe(true);
+
       writeFileSync(
         path.join(sbDir, "index.json"),
         JSON.stringify({
@@ -219,8 +237,10 @@ describe("Storybook design system adapter", () => {
           },
         }),
       );
-      const distinctIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
-      expect(distinctIr.components).toHaveLength(2);
+      const tfSecond = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      const byTitle = new Map(tfSecond.components.map((c) => [c.title, c.slug]));
+      expect(byTitle.get("TextField")).toBe("text-field");
+      expect(byTitle.get("Text Field")).not.toBe("text-field");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

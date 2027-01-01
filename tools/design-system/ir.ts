@@ -173,6 +173,7 @@ export const designSystemIRSchema = z
     modes: z.record(z.string().regex(MODE_NAME_PATTERN), tokenRecordSchema).optional(),
     typeFamilies: z.array(safeSingleLineMarkdownSchema),
     components: z.array(irComponentSchema),
+    incompleteComponentDiscovery: z.boolean().optional(),
     warnings: z.array(z.string().trim().min(1)).optional(),
   })
   .strict()

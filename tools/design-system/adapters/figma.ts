@@ -346,7 +346,10 @@ function collectDtcgTokens(
     const formatted = formatDtcgValue(item.rawValue, item.tokenType, item.exactPath, exactPathMap);
     entries.push({ rawName: item.rawName, value: formatted });
 
-    if (item.tokenType === "fontFamily" || FONT_KEY_HINT.test(item.rawName)) {
+    if (
+      item.tokenType === "fontFamily" ||
+      (item.tokenType === undefined && FONT_KEY_HINT.test(item.rawName))
+    ) {
       for (const family of extractFamiliesFromFontValue(formatted)) {
         fontFamilies.add(family);
       }
@@ -490,8 +493,15 @@ export function parseFigmaPayloadToIR(
     "tokens" in payload &&
     "components" in payload
   ) {
+    if (options.figmaMode !== undefined) {
+      throw new Error(
+        `--figma-mode "${options.figmaMode}" is only supported for Figma Variables REST API JSON; canonical DesignSystemIR payloads already declare their root tokens and modes.`,
+      );
+    }
     const parsed = parseDesignSystemIR(payload);
-    const hasTokens = Object.keys(parsed.tokens).length > 0 || Object.keys(parsed.modes ?? {}).length > 0;
+    const hasTokens =
+      Object.keys(parsed.tokens).length > 0 ||
+      Object.values(parsed.modes ?? {}).some((m) => Object.keys(m).length > 0);
     const hasComponents = parsed.components.length > 0;
     const nextSource = {
       ...parsed.source,
@@ -500,7 +510,6 @@ export function parseFigmaPayloadToIR(
             tokens: {
               kind: "figma" as const,
               ...(options.ref !== undefined ? { ref: options.ref } : {}),
-              ...(options.figmaMode !== undefined ? { figmaMode: options.figmaMode } : {}),
             },
           }
         : {}),
@@ -525,7 +534,9 @@ export function parseFigmaPayloadToIR(
     const idToTokenName = new Map<string, string>();
     const seenNormalizedByCollection = new Map<string, { readonly name: string; readonly collectionId: string }>();
 
+    const variableById = new Map<string, (typeof variables)[string]>();
     for (const [id, variable] of Object.entries(variables)) {
+      variableById.set(variable.id ?? id, variable);
       const normalized = normalizeTokenName(variable.name);
       const existing = seenNormalizedByCollection.get(normalized);
       if (existing !== undefined) {
@@ -571,6 +582,29 @@ export function parseFigmaPayloadToIR(
       );
     }
 
+    const resolveStringAliasForMode = (
+      rawVal: unknown,
+      preferredModeId: string,
+      visited = new Set<string>(),
+    ): string | undefined => {
+      if (typeof rawVal === "string") return rawVal.trim();
+      if (rawVal !== null && typeof rawVal === "object") {
+        const obj = rawVal as Record<string, unknown>;
+        if (obj.type === "VARIABLE_ALIAS" && typeof obj.id === "string" && !visited.has(obj.id)) {
+          visited.add(obj.id);
+          const targetVar = variableById.get(obj.id);
+          if (targetVar === undefined) return undefined;
+          const targetCol = variableCollections[targetVar.variableCollectionId];
+          const targetVal =
+            targetVar.valuesByMode[preferredModeId] ??
+            (targetCol !== undefined ? targetVar.valuesByMode[targetCol.defaultModeId] : undefined) ??
+            Object.values(targetVar.valuesByMode)[0];
+          return resolveStringAliasForMode(targetVal, preferredModeId, visited);
+        }
+      }
+      return undefined;
+    };
+
     for (const variable of Object.values(variables)) {
       const collection = variableCollections[variable.variableCollectionId];
       if (collection === undefined) {
@@ -602,7 +636,8 @@ export function parseFigmaPayloadToIR(
         );
         defaultEntries.push({ rawName: variable.name, value: formatted });
         if (isFigmaFontFamilyVariable(variable)) {
-          for (const family of extractFamiliesFromFontValue(formatted)) {
+          const resolvedFont = resolveStringAliasForMode(defaultRaw, selectedDefaultMode.modeId) ?? formatted;
+          for (const family of extractFamiliesFromFontValue(resolvedFont)) {
             fontFamilies.add(family);
           }
         }
@@ -621,7 +656,8 @@ export function parseFigmaPayloadToIR(
           variable.scopes,
         );
         if (isFigmaFontFamilyVariable(variable)) {
-          for (const family of extractFamiliesFromFontValue(formatted)) {
+          const resolvedFont = resolveStringAliasForMode(modeVal, mode.modeId) ?? formatted;
+          for (const family of extractFamiliesFromFontValue(resolvedFont)) {
             fontFamilies.add(family);
           }
         }

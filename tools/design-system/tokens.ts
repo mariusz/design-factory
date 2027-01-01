@@ -2,8 +2,6 @@ export const TOKEN_NAME_PATTERN = /^--[a-z][\w-]*$/;
 
 export const MODE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
-
 const SENSITIVE_QUERY_PARAM_PATTERN =
   /^(?:token|access[_-]?token|id[_-]?token|refresh[_-]?token|key|api[_-]?key|secret|client[_-]?secret|auth|authorization|password|passwd|pwd|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|jwt|bearer|credential|session|session[_-]?id|sas|private[_-]?key)$/i;
 
@@ -180,11 +178,9 @@ export function extractDefinedTokens(tokensCss: string): Set<string> {
 
 export function extractReferencedCssTokens(css: string): Set<string> {
   const clean = stripCssComments(css);
-  return new Set(
-    [...clean.matchAll(TOKEN_REF_GLOBAL)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
-  );
+  const refs: string[] = [];
+  collectAllVarNamesRecursive(clean, refs);
+  return new Set(refs);
 }
 
 function stripNestedBlocks(body: string): string {
@@ -456,6 +452,88 @@ export function validateTokenValue(value: string): string | null {
   return null;
 }
 
+function rewriteVarReferencesInValue(
+  expr: string,
+  rawToNormalized: ReadonlyMap<string, string>,
+): string {
+  const lower = expr.toLowerCase();
+  let out = "";
+  let i = 0;
+  let quote: '"' | "'" | null = null;
+
+  while (i < expr.length) {
+    const ch = expr[i] ?? "";
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < expr.length) {
+        out += expr[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    const prev = i > 0 ? (expr[i - 1] ?? "") : "";
+    if (lower.startsWith("var(", i) && !/[\w-]/.test(prev)) {
+      let cursor = i + 4;
+      let depth = 1;
+      let innerQuote: '"' | "'" | null = null;
+      let commaIdx = -1;
+
+      while (cursor < expr.length && depth > 0) {
+        const innerCh = expr[cursor] ?? "";
+        if (innerQuote !== null) {
+          if (innerCh === "\\" && cursor + 1 < expr.length) {
+            cursor += 2;
+            continue;
+          }
+          if (innerCh === innerQuote) innerQuote = null;
+          cursor += 1;
+          continue;
+        }
+        if (innerCh === '"' || innerCh === "'") {
+          innerQuote = innerCh;
+        } else if (innerCh === "(") {
+          depth += 1;
+        } else if (innerCh === ")") {
+          depth -= 1;
+          if (depth === 0) break;
+        } else if (innerCh === "," && depth === 1 && commaIdx === -1) {
+          commaIdx = cursor;
+        }
+        cursor += 1;
+      }
+
+      if (depth === 0) {
+        const rawName = (commaIdx === -1 ? expr.slice(i + 4, cursor) : expr.slice(i + 4, commaIdx)).trim();
+        const mapped = rawToNormalized.get(rawName) ?? rawName;
+        if (commaIdx === -1) {
+          out += `var(${mapped})`;
+        } else {
+          const fallback = expr.slice(commaIdx + 1, cursor);
+          out += `var(${mapped},${rewriteVarReferencesInValue(fallback, rawToNormalized)})`;
+        }
+        i = cursor + 1;
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
 export function normalizeTokenEntries(
   entries: readonly { readonly rawName: string; readonly value: string }[],
 ): { readonly tokens: Record<string, string>; readonly errors: string[] } {
@@ -493,12 +571,9 @@ export function normalizeTokenEntries(
     tokens[normalized] = cleanedValue;
   }
 
-  // Rewrite var(--OriginalName) references when token names were normalized
+  // Rewrite actual var(--OriginalName) references (quote-aware, case-insensitive var(), including nested fallbacks)
   for (const [name, value] of Object.entries(tokens)) {
-    tokens[name] = value.replace(/var\(\s*(--[A-Za-z0-9_-]+)\b/g, (full, ref: string) => {
-      const mapped = rawToNormalized.get(ref);
-      return mapped !== undefined ? `var(${mapped}` : full;
-    });
+    tokens[name] = rewriteVarReferencesInValue(value, rawToNormalized);
   }
 
   return { tokens, errors };
@@ -609,13 +684,21 @@ const GENERIC_AND_KEYWORD_FONTS = new Set([
   "lighter",
   "italic",
   "oblique",
+  "antialiased",
+  "subpixel-antialiased",
+  "grayscale",
+  "auto",
+  "none",
+  "optimizelegibility",
+  "optimizespeed",
+  "geometricprecision",
 ]);
 
 const FONT_FAMILY_TOKEN_PATTERN =
-  /(?:^|-)font(?:-(?:family|display|body|sans|serif|mono|heading|text|code))?(?:-[a-z0-9]+)?$/i;
+  /(?:^|-)font-(?:family(?:-[a-z0-9-]+)?|display|body|sans|serif|mono|heading|text|code)$/i;
 
 const NON_FAMILY_FONT_TOKEN_PATTERN =
-  /font-(?:size|weight|style|variant|stretch|feature|optical|kerning|synthesis)|line-height|letter-spacing/i;
+  /font-(?:size|weight|style|variant|stretch|feature|optical|kerning|synthesis|color|tracking|smoothing)|line-height|letter-spacing/i;
 
 export function extractFontFamiliesFromTokenMap(
   tokens: Readonly<Record<string, string>>,
@@ -633,7 +716,8 @@ export function extractFontFamiliesFromTokenMap(
       if (
         cleaned.length === 0 ||
         GENERIC_AND_KEYWORD_FONTS.has(cleaned.toLowerCase()) ||
-        /^[\d.]/.test(cleaned) ||
+        /^#/.test(cleaned) ||
+        /^[-+]?[\d.]/.test(cleaned) ||
         /[()]/.test(cleaned)
       ) {
         continue;

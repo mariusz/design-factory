@@ -530,7 +530,7 @@ export function mergeSourceManifest(
   for (const component of ir.components) {
     if (component.variants !== undefined && component.variants.length > 0) {
       nextManagedVariants[component.slug] = [...new Set(component.variants)];
-    } else if (isSourceReplacement) {
+    } else if (component.variants !== undefined || isSourceReplacement) {
       delete nextManagedVariants[component.slug];
     }
   }
@@ -648,7 +648,7 @@ function buildComponentSpec(
       };
       merged.props = props;
     } else if (
-      clearManagedOnSourceChange &&
+      (component.variants !== undefined || clearManagedOnSourceChange) &&
       previouslyManagedVariants !== undefined &&
       previouslyManagedVariants.length > 0 &&
       merged.props !== null &&
@@ -912,12 +912,20 @@ export function planDesignSystemEmit(
         existingSource?.managedVariants?.[component.slug],
       ),
     );
-    recordWrite(specRel, nextSpecYaml);
     const existingSpecOwned =
       existingSpecRaw === undefined ||
       isUnmodifiedSkeletonFile(specRel, existingSpecRaw) ||
       existingSource?.managedScaffoldHashes?.[specRel] === sha256Hex(existingSpecRaw);
-    if (existingSpecOwned) {
+
+    if (existingSpecRaw !== undefined && !existingSpecOwned) {
+      if (existingSpecRaw !== nextSpecYaml) {
+        conflicts.push(
+          `Preserved locally modified "${specRel}" for "${component.slug}"; reconcile upstream changes manually.`,
+        );
+      }
+      preserves.push(specRel);
+    } else {
+      recordWrite(specRel, nextSpecYaml);
       nextScaffoldHashes[specRel] = sha256Hex(nextSpecYaml);
     }
 
@@ -1027,6 +1035,11 @@ export function planDesignSystemEmit(
       );
     }
   } else {
+    if (options.pruneOrphans && ir.incompleteComponentDiscovery) {
+      throw new Error(
+        "Refusing --prune-orphans because component discovery reached its recursion depth limit and may be incomplete. Pass --components explicitly or re-run without --prune-orphans.",
+      );
+    }
     for (const slug of existingSlugs) {
       if (incomingSlugs.has(slug)) continue;
       const relDir = `design-system/components/${slug}`;

@@ -89,6 +89,13 @@ function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, field
       message: `${fieldPath} must not contain path traversal (..)`,
     });
   }
+
+  if (value.includes("?") || value.includes("#")) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must not contain query parameters or fragments`,
+    });
+  }
 }
 
 function assertNoForbiddenSecretKeys(

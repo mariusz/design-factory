@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lookup as dnsLookupCallback } from "node:dns";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
@@ -551,31 +552,32 @@ export async function loadStorybookDesignSystem(
   const priorSlugs = existingSource?.storybookSlugs ?? {};
   const assignedSlugs = new Map<string, string>();
   const claimedSlugs = new Set<string>(Object.values(priorSlugs));
-  const usedTitleKeys = new Set<string>();
 
   const sortedGrouped = [...groupedByExactTitle.entries()].sort(([a], [b]) => a.localeCompare(b));
 
-  const allocateTitleKey = (preferred: string): string => {
-    if (!usedTitleKeys.has(preferred)) {
-      usedTitleKeys.add(preferred);
-      return preferred;
-    }
-    let counter = 2;
-    while (usedTitleKeys.has(`${preferred}-${counter}`)) {
-      counter += 1;
-    }
-    const next = `${preferred}-${counter}`;
-    usedTitleKeys.add(next);
-    return next;
+  // Derive a sibling-independent canonical key for each exact title so adding/removing
+  // a similar title (e.g. "Forms/Text Field" alongside "Forms/TextField") never shifts keys.
+  const fullKeyCounts = new Map<string, number>();
+  for (const [, data] of sortedGrouped) {
+    fullKeyCounts.set(data.fullKey, (fullKeyCounts.get(data.fullKey) ?? 0) + 1);
+  }
+
+  const canonicalKeyForExact = (exactKey: string, fullKey: string): string => {
+    const digest = createHash("sha256").update(exactKey, "utf8").digest("hex").slice(0, 8);
+    return `${fullKey}-${digest}`;
   };
 
   const titleKeysByExact = new Map<string, string>();
   for (const [exactKey, data] of sortedGrouped) {
-    const titleKey = allocateTitleKey(data.fullKey);
-    titleKeysByExact.set(exactKey, titleKey);
-    const prior = priorSlugs[titleKey];
-    if (prior !== undefined) {
-      assignedSlugs.set(exactKey, prior);
+    const canonicalKey = canonicalKeyForExact(exactKey, data.fullKey);
+    titleKeysByExact.set(exactKey, canonicalKey);
+
+    const exactPrior = priorSlugs[canonicalKey];
+    if (exactPrior !== undefined) {
+      assignedSlugs.set(exactKey, exactPrior);
+    } else if ((fullKeyCounts.get(data.fullKey) ?? 0) === 1 && priorSlugs[data.fullKey] !== undefined) {
+      // Legacy fallback when migrating from unhashed keys and no ambiguity exists
+      assignedSlugs.set(exactKey, priorSlugs[data.fullKey]!);
     }
   }
 
@@ -647,7 +649,8 @@ export async function loadStorybookDesignSystem(
     );
   }
 
-  if (components.length === 0 && Object.keys(tokens).length === 0) {
+  const hasModes = Object.values(modes ?? {}).some((m) => Object.keys(m).length > 0);
+  if (components.length === 0 && Object.keys(tokens).length === 0 && !hasModes) {
     throw new Error(
       `Storybook manifest at ${componentRef} contained no component stories and no tokens were provided. Pass a Storybook with non-docs stories or provide --tokens <css-or-json>.`,
     );
