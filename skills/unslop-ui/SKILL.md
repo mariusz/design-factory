@@ -16,6 +16,8 @@ If something on the screen is not useful, remove it. What a person chose wins ov
 - Do not use emoji as icons.
 - Do not number items `01`, `02`, `03` unless they are real steps.
 - Do not start from Inter and Lucide unchanged.
+- Normalize corner radii across sibling surfaces and keep nested corners concentric.
+- Add a little personality that fits the product: a real mark, purposeful color cues, or a bespoke visual detail instead of a default template.
 
 ## Words
 
@@ -23,6 +25,7 @@ If something on the screen is not useful, remove it. What a person chose wins ov
 - Do not use hype words such as supercharge, elevate, or seamless.
 - Do not put a small pill or tracked capitals above the heading.
 - Name the action on the button: Send invite, not Submit.
+- Fix awkward line breaks: keep short metadata, counts, and timestamps on one line, and avoid single-word orphans.
 
 ## Hierarchy
 
@@ -32,7 +35,8 @@ If something on the screen is not useful, remove it. What a person chose wins ov
 ## Alignment
 
 - One left edge and one right edge per column.
-- Same relationship, same gap.
+- Align icons on one shared vertical edge across logos, cards, and navigation.
+- Standardize spacing on a clear scale: same relationship, same gap; wider gaps between groups than within them.
 
 ## Quick searches
 
