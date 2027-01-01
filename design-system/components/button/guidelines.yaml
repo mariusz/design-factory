@@ -1,0 +1,27 @@
+meta:
+  concern: button
+  status: ratified
+behavior:
+  - statement: "Use Button to trigger a concrete action on the current view (Save changes, Export CSV, Start run)."
+    level: should
+  - statement: "Use default secondary emphasis with pressed state (aria-pressed on web) for toggle filters."
+    level: should
+  - statement: "Reserve danger emphasis for a single destructive action inside a confirmation or detail panel."
+    level: should
+  - statement: "Replace standard navigation links inside a sidebar rail with Button."
+    level: must-not
+    instead: "Use standard navigation links (.ds-nav-link on web) for route changes."
+layout:
+  - statement: "Place more than one primary filled button on the same screen."
+    level: must-not
+    instead: "Keep one primary action per screen and demote sibling actions to secondary or ghost emphasis."
+naming:
+  - statement: "Use vague button labels such as Submit, OK, or Confirm."
+    level: must-not
+    instead: "Name the concrete action in two to three words (Export CSV, Save settings, Delete draft)."
+    checkedBy: automated
+    checks:
+      - to: tools/canvas/frame-lint.ts
+accessibility:
+  - statement: "Preserve a visible 2px --accent focus outline for keyboard navigation."
+    level: must

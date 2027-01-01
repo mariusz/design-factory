@@ -2,7 +2,7 @@
 
 A working skeleton of a hands-off design and build factory. An agent draws rounds on a canvas, a lint filters slop, a person picks a frame, and delivery builds that pick with one writer and one repair.
 
-This repository uses the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec) as the file format. It is not affiliated with Warp.
+This repository uses the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec) for the factory blueprint and [Spectacular](https://spectacular.systems) (`@directededges/specs-schema` / `@directededges/specs-schema-core`) for platform-neutral component contracts and usage guidelines. It is not affiliated with Warp or Directed Edges.
 
 ## Flow
 
@@ -113,4 +113,4 @@ Keep the lint reading those files at runtime. Update the clean and slop fixtures
 
 ## License
 
-MIT. Copyright Mariusz Cieśla. Open Factory Spec schemas in `vendor/open-factory-spec/` remain under their own MIT license.
+MIT. Copyright Mariusz Cieśla. Open Factory Spec schemas in `vendor/open-factory-spec/` remain under their own MIT license. Component contract and guidelines schemas from [Spectacular](https://github.com/DirectedEdges/spectacular) (`@directededges/specs-schema` and `@directededges/specs-schema-core`, copyright Directed Edges) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

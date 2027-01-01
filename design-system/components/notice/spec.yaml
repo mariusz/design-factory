@@ -1,0 +1,94 @@
+title: Inline notice
+anatomy:
+  root:
+    type: container
+    role: status
+  message:
+    type: text
+props:
+  tone:
+    type: string
+    default: neutral
+    enum:
+      - neutral
+      - warn
+      - bad
+  message:
+    type: string
+    nullable: false
+    examples:
+      - Pick records are verified against tokens.css before implementation starts.
+      - One repair is allowed per run across review and verification.
+      - Frame version changed after approval. Return this run to the human pick gate.
+default:
+  layout:
+    - root:
+        - message
+  elements:
+    root:
+      styles:
+        layoutMode: HORIZONTAL
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+          bottom:
+            $token: --space-3
+            $type: dimension
+          start:
+            $token: --space-4
+            $type: dimension
+          end:
+            $token: --space-4
+            $type: dimension
+        cornerRadius:
+          $token: --radius
+          $type: dimension
+        backgroundColor:
+          $token: --surface
+          $type: color
+        strokes:
+          $token: --border
+          $type: color
+        strokeWeight: 1
+    message:
+      content:
+        $binding: "#/props/message"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+variants:
+  - configuration:
+      tone: warn
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-warn-bg
+            $type: color
+      message:
+        styles:
+          textColor:
+            $token: --status-warn
+            $type: color
+  - configuration:
+      tone: bad
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-bad-bg
+            $type: color
+      message:
+        styles:
+          textColor:
+            $token: --status-bad
+            $type: color

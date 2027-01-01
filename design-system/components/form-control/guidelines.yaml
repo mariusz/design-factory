@@ -1,0 +1,20 @@
+meta:
+  concern: form-control
+  status: ratified
+behavior:
+  - statement: "Use Form control to capture structured user input in settings pages, filters, and pick forms."
+    level: should
+accessibility:
+  - statement: "Pair every control with a visible label above the field and link hint or error text programmatically (for/id and aria-describedby on web)."
+    level: must
+  - statement: "Rely on placeholder text as a substitute for a visible label."
+    level: must-not
+props:
+  - statement: "Add helper hint lines that only restate the label word for word."
+    level: should-not
+    instead: "Omit hint when the label already states what the field expects."
+layout:
+  - statement: "Build dense multi-column forms when a single narrow 44rem column (.ds-shell--narrow on web) is easier to scan."
+    level: should-not
+  - statement: "Separate form footer actions from fields with a 1px --border top divider and inline-end button alignment."
+    level: should

@@ -1,0 +1,218 @@
+title: Button
+anatomy:
+  root:
+    type: container
+    role: button
+  label:
+    type: text
+props:
+  emphasis:
+    type: string
+    default: secondary
+    enum:
+      - secondary
+      - primary
+      - ghost
+      - danger
+  state:
+    type: string
+    default: default
+    enum:
+      - default
+      - hover
+      - focus
+      - disabled
+  pressed:
+    type: boolean
+    default: false
+  label:
+    type: string
+    nullable: false
+    examples:
+      - Save changes
+      - Export CSV
+      - Cancel
+      - Delete draft
+invalidPropCombinations:
+  - emphasis: primary
+    pressed: true
+  - emphasis: danger
+    pressed: true
+default:
+  layout:
+    - root:
+        - label
+  elements:
+    root:
+      styles:
+        layoutMode: HORIZONTAL
+        mainAxisAlignment: CENTER
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: HUG
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-2
+          $type: dimension
+        padding:
+          top:
+            $token: --space-2
+            $type: dimension
+          bottom:
+            $token: --space-2
+            $type: dimension
+          start:
+            $token: --space-4
+            $type: dimension
+          end:
+            $token: --space-4
+            $type: dimension
+        cornerRadius:
+          $token: --radius
+          $type: dimension
+        backgroundColor:
+          $token: --surface-raised
+          $type: color
+        strokes:
+          $token: --border-strong
+          $type: color
+        strokeWeight: 1
+    label:
+      content:
+        $binding: "#/props/label"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        typography:
+          fontFamily:
+            $token: --font-body
+            $type: string
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+          fontStyle: Medium
+variants:
+  - configuration:
+      state: hover
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --surface-sunken
+            $type: color
+  - configuration:
+      state: focus
+    elements:
+      root:
+        styles:
+          strokes:
+            $token: --accent
+            $type: color
+          strokeWeight: 2
+          strokeAlign: OUTSIDE
+  - configuration:
+      state: disabled
+    elements:
+      root:
+        styles:
+          opacity: 0.55
+  - configuration:
+      emphasis: primary
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --accent
+            $type: color
+          strokes:
+            $token: --accent
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --accent-foreground
+            $type: color
+  - configuration:
+      emphasis: primary
+      state: hover
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --foreground
+            $type: color
+          strokes:
+            $token: --foreground
+            $type: color
+  - configuration:
+      emphasis: ghost
+    elements:
+      root:
+        styles:
+          backgroundColor: null
+          strokes: null
+      label:
+        styles:
+          textColor:
+            $token: --muted
+            $type: color
+  - configuration:
+      emphasis: ghost
+      state: hover
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --surface-sunken
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --foreground
+            $type: color
+  - configuration:
+      emphasis: danger
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-bad-bg
+            $type: color
+          strokes:
+            $token: --status-bad
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --status-bad
+            $type: color
+  - configuration:
+      emphasis: danger
+      state: hover
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --status-bad
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --surface-raised
+            $type: color
+  - configuration:
+      pressed: true
+    elements:
+      root:
+        styles:
+          backgroundColor:
+            $token: --accent-soft
+            $type: color
+          strokes:
+            $token: --accent
+            $type: color
+      label:
+        styles:
+          textColor:
+            $token: --foreground
+            $type: color

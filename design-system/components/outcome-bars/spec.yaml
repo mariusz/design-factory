@@ -1,0 +1,167 @@
+title: Stacked outcome bars
+anatomy:
+  root:
+    type: container
+  row:
+    type: container
+  rowLabel:
+    type: text
+  track:
+    type: container
+    role: progressbar
+  fillOk:
+    type: rectangle
+  fillWarn:
+    type: rectangle
+  fillBad:
+    type: rectangle
+  total:
+    type: text
+  legend:
+    type: container
+  legendLabel:
+    type: text
+props:
+  showLegend:
+    type: boolean
+    default: true
+  rowLabel:
+    type: string
+    examples:
+      - Mon
+      - Tue
+  totalLabel:
+    type: string
+    examples:
+      - 6 runs
+      - 8 runs
+  legendLabel:
+    type: string
+    examples:
+      - Shipped
+      - Repaired
+      - Stopped
+default:
+  layout:
+    - root:
+        - row:
+            - rowLabel
+            - track:
+                - fillOk
+                - fillWarn
+                - fillBad
+            - total
+        - legend:
+            - legendLabel
+  elements:
+    root:
+      styles:
+        layoutMode: VERTICAL
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-3
+          $type: dimension
+    row:
+      styles:
+        layoutMode: HORIZONTAL
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-3
+          $type: dimension
+    rowLabel:
+      content:
+        $binding: "#/props/rowLabel"
+      styles:
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+    track:
+      styles:
+        layoutMode: HORIZONTAL
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: FIXED
+        height:
+          $token: --space-2
+          $type: dimension
+        cornerRadius:
+          $token: --radius-pill
+          $type: dimension
+        backgroundColor:
+          $token: --surface-sunken
+          $type: color
+        clipsContent: true
+    fillOk:
+      styles:
+        layoutSizingVertical: FILL
+        fillColor:
+          $token: --status-ok
+          $type: color
+    fillWarn:
+      styles:
+        layoutSizingVertical: FILL
+        fillColor:
+          $token: --status-warn
+          $type: color
+    fillBad:
+      styles:
+        layoutSizingVertical: FILL
+        fillColor:
+          $token: --status-bad
+          $type: color
+    total:
+      content:
+        $binding: "#/props/totalLabel"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        textAlignHorizontal: END
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+    legend:
+      styles:
+        visible:
+          $binding: "#/props/showLegend"
+        layoutMode: HORIZONTAL
+        wrap: true
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-4
+          $type: dimension
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+        strokes:
+          $token: --border
+          $type: color
+        strokeWeight:
+          top: 1
+    legendLabel:
+      content:
+        $binding: "#/props/legendLabel"
+      styles:
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+variants:
+  - configuration:
+      showLegend: false
+    elements:
+      legend:
+        styles:
+          visible: false

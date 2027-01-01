@@ -1,0 +1,20 @@
+meta:
+  concern: data-table
+  status: ratified
+behavior:
+  - statement: "Use Data table when comparing structured records across shared columns (runs, invoices, logs, members)."
+    level: should
+  - statement: "Highlight the active row in master-detail views with selected state (aria-selected=\"true\" on web)."
+    level: should
+  - statement: "Use Data table to display key-value properties of a single record."
+    level: must-not
+    instead: "Use a key-value definition list (<dl class=\"ds-kv\"> on web) inside a detail inspector."
+accessibility:
+  - statement: "Render tables without column headers (<thead> and <th scope=\"col\"> on web)."
+    level: must-not
+styles:
+  - statement: "Align numeric columns to the inline-end edge with tabular numerals (font-variant-numeric: tabular-nums on web)."
+    level: must
+layout:
+  - statement: "Wrap tables in a horizontally scrollable container so narrow viewports never clip columns."
+    level: must

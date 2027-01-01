@@ -32,7 +32,7 @@ Two families only: Newsreader for display, Public Sans for body. Do not add Inte
 - Corners use `--radius`, `--radius-sm`, or `--radius-pill`. Borders are 1px hairlines with `--border` or `--border-strong`.
 - Hard-coded colors, sizes, and radii that already have a token must use the token.
 - Reusable screen primitives live in `design-system.css` and consume only tokens from `tokens.css`.
-- Each base component lives in `design-system/components/<name>/` as `component.html`, `component.css`, `rules.yaml` (`whenToUse` / `whenNotToUse`), and `description.md`. Read `design-system/README.md` and the component `rules.yaml` files before drawing or building.
+- Each base component lives in `design-system/components/<name>/` as `spec.yaml` (platform-neutral Spectacular component contract), `guidelines.yaml` (Spectacular usage rules), `component.html`, `component.css`, and `description.md`. Read `design-system/README.md` and the component `spec.yaml` / `guidelines.yaml` files before drawing or building.
 
 ## Rejected looks
 

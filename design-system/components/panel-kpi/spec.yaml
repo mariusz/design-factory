@@ -1,0 +1,108 @@
+title: KPI panel
+anatomy:
+  root:
+    type: container
+  label:
+    type: text
+  value:
+    type: text
+  meta:
+    type: text
+props:
+  label:
+    type: string
+    nullable: false
+    examples:
+      - Runs this week
+      - First-pass ship rate
+  value:
+    type: string
+    nullable: false
+    examples:
+      - "42"
+      - 76.2%
+  showMeta:
+    type: boolean
+    default: true
+  meta:
+    type: string
+    examples:
+      - Across 6 screens
+      - 32 of 42 shipped on pass 1
+default:
+  layout:
+    - root:
+        - label
+        - value
+        - meta
+  elements:
+    root:
+      styles:
+        layoutMode: VERTICAL
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-2
+          $type: dimension
+        padding:
+          $token: --space-4
+          $type: dimension
+        cornerRadius:
+          $token: --radius
+          $type: dimension
+        backgroundColor:
+          $token: --surface-raised
+          $type: color
+        strokes:
+          $token: --border
+          $type: color
+        strokeWeight: 1
+    label:
+      content:
+        $binding: "#/props/label"
+      styles:
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+    value:
+      content:
+        $binding: "#/props/value"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        typography:
+          fontFamily:
+            $token: --font-display
+            $type: string
+          fontSize:
+            $token: --font-size-xl
+            $type: dimension
+          lineHeight:
+            $token: --line-height-tight
+            $type: number
+          fontStyle: Medium
+    meta:
+      content:
+        $binding: "#/props/meta"
+      styles:
+        visible:
+          $binding: "#/props/showMeta"
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+variants:
+  - configuration:
+      showMeta: false
+    elements:
+      meta:
+        styles:
+          visible: false

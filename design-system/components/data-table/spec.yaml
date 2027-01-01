@@ -1,0 +1,186 @@
+title: Data table
+anatomy:
+  root:
+    type: container
+  headerRow:
+    type: container
+  headerCell:
+    type: text
+  numericHeaderCell:
+    type: text
+  bodyRow:
+    type: container
+  cell:
+    type: text
+  numericCell:
+    type: text
+props:
+  selected:
+    type: boolean
+    default: false
+  headerLabel:
+    type: string
+    examples:
+      - Run
+      - Screen
+  numericHeaderLabel:
+    type: string
+    examples:
+      - Repairs
+      - Duration
+  cellValue:
+    type: string
+    examples:
+      - run-1042
+      - Factory run ledger
+  numericValue:
+    type: string
+    examples:
+      - 0/1
+      - 4m 18s
+default:
+  layout:
+    - root:
+        - headerRow:
+            - headerCell
+            - numericHeaderCell
+        - bodyRow:
+            - cell
+            - numericCell
+  elements:
+    root:
+      styles:
+        layoutMode: VERTICAL
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+    headerRow:
+      styles:
+        layoutMode: HORIZONTAL
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        strokes:
+          $token: --border
+          $type: color
+        strokeWeight:
+          bottom: 1
+    headerCell:
+      content:
+        $binding: "#/props/headerLabel"
+      styles:
+        layoutSizingHorizontal: FILL
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+          bottom:
+            $token: --space-3
+            $type: dimension
+          start:
+            $token: --space-2
+            $type: dimension
+          end:
+            $token: --space-2
+            $type: dimension
+        textColor:
+          $token: --muted
+          $type: color
+        textAlignHorizontal: START
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+          fontStyle: SemiBold
+    numericHeaderCell:
+      content:
+        $binding: "#/props/numericHeaderLabel"
+      styles:
+        layoutSizingHorizontal: HUG
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+          bottom:
+            $token: --space-3
+            $type: dimension
+          start:
+            $token: --space-2
+            $type: dimension
+          end:
+            $token: --space-2
+            $type: dimension
+        textColor:
+          $token: --muted
+          $type: color
+        textAlignHorizontal: END
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+          fontStyle: SemiBold
+    bodyRow:
+      styles:
+        layoutMode: HORIZONTAL
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        strokes:
+          $token: --border
+          $type: color
+        strokeWeight:
+          bottom: 1
+    cell:
+      content:
+        $binding: "#/props/cellValue"
+      styles:
+        layoutSizingHorizontal: FILL
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+          bottom:
+            $token: --space-3
+            $type: dimension
+          start:
+            $token: --space-2
+            $type: dimension
+          end:
+            $token: --space-2
+            $type: dimension
+        textAlignHorizontal: START
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+    numericCell:
+      content:
+        $binding: "#/props/numericValue"
+      styles:
+        layoutSizingHorizontal: HUG
+        padding:
+          top:
+            $token: --space-3
+            $type: dimension
+          bottom:
+            $token: --space-3
+            $type: dimension
+          start:
+            $token: --space-2
+            $type: dimension
+          end:
+            $token: --space-2
+            $type: dimension
+        textAlignHorizontal: END
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+variants:
+  - configuration:
+      selected: true
+    elements:
+      bodyRow:
+        styles:
+          backgroundColor:
+            $token: --accent-soft
+            $type: color

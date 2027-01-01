@@ -1,0 +1,17 @@
+meta:
+  concern: empty-state
+  status: ratified
+behavior:
+  - statement: "Use Empty state inside a panel or workspace when a collection has zero records yet."
+    level: should
+  - statement: "Pair one plain sentence stating what is missing with a single primary action button that creates the first record."
+    level: should
+  - statement: "Use Empty state for an inline zero-match filter result inside a table."
+    level: must-not
+    instead: "Render a plain inline empty message (<p class=\"ds-empty\"> on web) inside the table container."
+styles:
+  - statement: "Add decorative illustrations, emoji icons, or hype copy (such as \"Get started in seconds!\") to Empty state."
+    level: must-not
+    checkedBy: automated
+    checks:
+      - to: tools/canvas/frame-lint.ts

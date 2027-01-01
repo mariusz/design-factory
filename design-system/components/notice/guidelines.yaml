@@ -1,0 +1,23 @@
+meta:
+  concern: notice
+  status: ratified
+behavior:
+  - statement: "Use Inline notice to surface a concise policy, warning, or blocking error directly above the affected form or inspector panel."
+    level: should
+  - statement: "Keep notice copy to one or two direct sentences stating what happened and what to do next."
+    level: should
+accessibility:
+  - statement: "Announce neutral and warning notices with polite status semantics (role=\"status\") and blocking errors with alert semantics (role=\"alert\")."
+    level: must
+styles:
+  - statement: "Add a thick colored left border stripe to Inline notice."
+    level: must-not
+    instead: "Use a uniform 1px --border hairline around all four sides with semantic soft surface fills."
+    checkedBy: automated
+    checks:
+      - to: tools/canvas/frame-lint.ts
+layout:
+  - statement: "Stack multiple banners at the top of a page or repeat copy already shown in field-level error text."
+    level: must-not
+    alternatives:
+      - to: form-control

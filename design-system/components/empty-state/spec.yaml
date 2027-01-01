@@ -1,0 +1,82 @@
+title: Empty state
+anatomy:
+  root:
+    type: container
+  message:
+    type: text
+  action:
+    type: instance
+    instanceOf: button
+props:
+  message:
+    type: string
+    nullable: false
+    examples:
+      - No design picks recorded yet. Run a canvas round, filter slop, and record the chosen frame.
+  showAction:
+    type: boolean
+    default: true
+default:
+  layout:
+    - root:
+        - message
+        - action
+  elements:
+    root:
+      styles:
+        layoutMode: VERTICAL
+        mainAxisAlignment: CENTER
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-3
+          $type: dimension
+        padding:
+          top:
+            $token: --space-8
+            $type: dimension
+          bottom:
+            $token: --space-8
+            $type: dimension
+          start:
+            $token: --space-4
+            $type: dimension
+          end:
+            $token: --space-4
+            $type: dimension
+        cornerRadius:
+          $token: --radius
+          $type: dimension
+        strokes:
+          $token: --border-strong
+          $type: color
+        strokeWeight: 1
+        strokeDashPattern:
+          dash: 4
+          gap: 4
+    message:
+      content:
+        $binding: "#/props/message"
+      styles:
+        textColor:
+          $token: --muted
+          $type: color
+        textAlignHorizontal: CENTER
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+    action:
+      propConfigurations:
+        emphasis: primary
+      styles:
+        visible:
+          $binding: "#/props/showAction"
+variants:
+  - configuration:
+      showAction: false
+    elements:
+      action:
+        styles:
+          visible: false

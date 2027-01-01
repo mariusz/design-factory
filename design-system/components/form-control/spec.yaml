@@ -1,0 +1,186 @@
+title: Form control
+anatomy:
+  root:
+    type: container
+  label:
+    type: text
+    role: label
+  control:
+    type: container
+    role: textbox
+  value:
+    type: text
+    role: value
+  hint:
+    type: text
+    role: description
+  error:
+    type: text
+    role: errormessage
+props:
+  controlKind:
+    type: string
+    default: input
+    enum:
+      - input
+      - select
+      - textarea
+  state:
+    type: string
+    default: default
+    enum:
+      - default
+      - focus
+      - invalid
+  label:
+    type: string
+    nullable: false
+    examples:
+      - Screen name
+      - Runner profile
+      - Pick rationale
+  value:
+    type: string
+    examples:
+      - Factory run ledger
+      - linux-standard
+      - 2B is clean and scannable.
+  showHint:
+    type: boolean
+    default: false
+  hint:
+    type: string
+    examples:
+      - Used for the pick record filename and page heading.
+  error:
+    type: string
+    examples:
+      - Required when approvalStatus is approved.
+default:
+  layout:
+    - root:
+        - label
+        - control:
+            - value
+        - hint
+        - error
+  elements:
+    root:
+      styles:
+        layoutMode: VERTICAL
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        itemSpacing:
+          $token: --space-1
+          $type: dimension
+    label:
+      content:
+        $binding: "#/props/label"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+          fontStyle: SemiBold
+    control:
+      styles:
+        layoutMode: HORIZONTAL
+        crossAxisAlignment: CENTER
+        layoutSizingHorizontal: FILL
+        layoutSizingVertical: HUG
+        padding:
+          top:
+            $token: --space-2
+            $type: dimension
+          bottom:
+            $token: --space-2
+            $type: dimension
+          start:
+            $token: --space-3
+            $type: dimension
+          end:
+            $token: --space-3
+            $type: dimension
+        cornerRadius:
+          $token: --radius
+          $type: dimension
+        backgroundColor:
+          $token: --surface-raised
+          $type: color
+        strokes:
+          $token: --border-strong
+          $type: color
+        strokeWeight: 1
+    value:
+      content:
+        $binding: "#/props/value"
+      styles:
+        textColor:
+          $token: --foreground
+          $type: color
+        typography:
+          fontFamily:
+            $token: --font-body
+            $type: string
+          fontSize:
+            $token: --font-size-sm
+            $type: dimension
+          lineHeight:
+            $token: --line-height-base
+            $type: number
+    hint:
+      content:
+        $binding: "#/props/hint"
+      styles:
+        visible:
+          $binding: "#/props/showHint"
+        textColor:
+          $token: --muted
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+    error:
+      content:
+        $binding: "#/props/error"
+      styles:
+        visible: false
+        textColor:
+          $token: --status-bad
+          $type: color
+        typography:
+          fontSize:
+            $token: --font-size-xs
+            $type: dimension
+variants:
+  - configuration:
+      state: focus
+    elements:
+      control:
+        styles:
+          strokes:
+            $token: --accent
+            $type: color
+          strokeWeight: 2
+  - configuration:
+      state: invalid
+    elements:
+      control:
+        styles:
+          strokes:
+            $token: --status-bad
+            $type: color
+      error:
+        styles:
+          visible: true
+  - configuration:
+      controlKind: textarea
+    elements:
+      control:
+        styles:
+          crossAxisAlignment: START
+          minHeight: 72

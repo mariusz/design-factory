@@ -371,7 +371,7 @@ function evalDesignSystemKit(root: string): EvalResult {
 
   return {
     id: "design-system-kit-compliance",
-    name: "Base component bundles (html+css+yaml+md) & 4 layouts pass checks",
+    name: "Base component bundles (Spectacular spec + guidelines, html, css, md) & 4 layouts pass checks",
     passed: details.length === 0,
     summary:
       details.length === 0
