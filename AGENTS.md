@@ -18,6 +18,8 @@ Read `DESIGN.md` before drawing or building UI. Read `factory.yaml` for the stag
 ```sh
 npm ci
 npm run verify
+# onboard an existing design system from Figma, Storybook, or a component library (defaults to --dry-run)
+npm run setup-design-system -- --source <figma|storybook|library> [options]
 # optional local private-content patterns: copy .private-patterns.example to .private-patterns
 node --experimental-strip-types tools/canvas/frame-lint.ts --html <frame.html> --inspect <inspect.json>
 node --experimental-strip-types tools/canvas/design-pick.ts specs/design-picks/<task>.yaml
