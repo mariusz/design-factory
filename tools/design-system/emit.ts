@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -7,8 +7,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +21,7 @@ import { validateDesignPickRecords } from "../canvas/design-pick.ts";
 import { designRejectsHex } from "../canvas/frame-lint.ts";
 import { lintRepo, loadPrivatePatterns } from "../lint.ts";
 import { validateDesignSystemComponents } from "./components.ts";
-import type { DesignSystemIR, IRComponent } from "./ir.ts";
+import { type DesignSystemIR, type IRComponent, isRecord } from "./ir.ts";
 import {
   type DesignSystemSource,
   loadDesignSystemSource,
@@ -597,12 +599,8 @@ export function mergeSourceManifest(
   };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function asMutableRecord(value: unknown, fallback: Record<string, unknown> = {}): Record<string, unknown> {
-  return isPlainRecord(value) ? value : fallback;
+  return isRecord(value) ? value : fallback;
 }
 
 function buildComponentSpec(
@@ -614,14 +612,10 @@ function buildComponentSpec(
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
     const parsed: unknown = parse(existingRawYaml);
-    if (!isPlainRecord(parsed)) {
+    if (!isRecord(parsed)) {
       throw new Error(`Existing spec.yaml for "${component.slug}" is malformed and cannot be safely merged`);
     }
-    const cloned: unknown = structuredClone(parsed);
-    if (!isPlainRecord(cloned)) {
-      throw new Error(`Existing spec.yaml for "${component.slug}" is malformed and cannot be safely merged`);
-    }
-    const merged = cloned;
+    const merged = parsed;
     merged["title"] = component.title;
 
     const anatomy = asMutableRecord(merged["anatomy"]);
@@ -669,11 +663,11 @@ function buildComponentSpec(
       (component.variants !== undefined || clearManagedOnSourceChange) &&
       previouslyManagedVariants !== undefined &&
       previouslyManagedVariants.length > 0 &&
-      isPlainRecord(merged["props"])
+      isRecord(merged["props"])
     ) {
       const props = merged["props"];
       const existingVariant = props["variant"];
-      if (isPlainRecord(existingVariant)) {
+      if (isRecord(existingVariant)) {
         const currentEnum = existingVariant["enum"];
         if (
           Array.isArray(currentEnum) &&
@@ -786,6 +780,17 @@ function escapeMarkdownCell(value: string): string {
   return value.replaceAll("|", "\\|");
 }
 
+const PRISTINE_SKELETON_README_ROWS = new Set([
+  "| Button | [`components/button/`](components/button/description.md) | action |",
+  "| Status badge | [`components/badge/`](components/badge/description.md) | status |",
+  "| KPI panel | [`components/panel-kpi/`](components/panel-kpi/description.md) | data-display |",
+  "| Data table | [`components/data-table/`](components/data-table/description.md) | data-display |",
+  "| Form control | [`components/form-control/`](components/form-control/description.md) | input |",
+  "| Inline notice | [`components/notice/`](components/notice/description.md) | feedback |",
+  "| Empty state | [`components/empty-state/`](components/empty-state/description.md) | feedback |",
+  "| Stacked outcome bars | [`components/outcome-bars/`](components/outcome-bars/description.md) | data-display |",
+]);
+
 function mergeDesignSystemReadme(
   existingReadme: string,
   componentRows: readonly { readonly slug: string; readonly title: string; readonly category: string }[],
@@ -808,7 +813,7 @@ function mergeDesignSystemReadme(
   }
 
   // Replace the original skeleton table under "## Base component bundles" only if pristine
-  const sectionHeading = /^## Base component bundles\s*$/m.exec(existingReadme);
+  const sectionHeading = /^## Base component bundles(?:\s*\([^)]*\))?\s*$/m.exec(existingReadme);
   if (sectionHeading !== null) {
     const sectionStart = sectionHeading.index + sectionHeading[0].length;
     const sectionRest = existingReadme.slice(sectionStart);
@@ -825,13 +830,7 @@ function mergeDesignSystemReadme(
         .slice(2);
       const allSkeletonRows =
         dataRows.length > 0 &&
-        dataRows.every((row) => {
-          const slugMatch = /\(components\/([a-z0-9-]+)\/description\.md\)/.exec(row);
-          return (
-            slugMatch?.[1] !== undefined &&
-            Object.hasOwn(SKELETON_BUNDLE_FILE_HASHES, `design-system/components/${slugMatch[1]}/spec.yaml`)
-          );
-        });
+        dataRows.every((row) => PRISTINE_SKELETON_README_ROWS.has(row.trim()));
       if (allSkeletonRows) {
         const absStart = sectionStart + tableMatch.index;
         const absEnd = absStart + tableMatch[0].length;
@@ -932,7 +931,10 @@ export function planDesignSystemEmit(
     ir.mode === "connected" ||
     (existingSource?.components?.kind !== undefined &&
       ir.source.components?.kind !== undefined &&
-      existingSource.components.kind !== ir.source.components.kind);
+      (existingSource.components.kind !== ir.source.components.kind ||
+        (existingSource.components.ref !== undefined &&
+          ir.source.components.ref !== undefined &&
+          existingSource.components.ref !== ir.source.components.ref)));
 
   // 4. Component bundles
   for (const component of ir.components) {
@@ -1052,14 +1054,26 @@ export function planDesignSystemEmit(
         ["component.html", component.html],
         ["component.css", component.css],
       ] as const) {
-        if (rawBody === undefined) continue;
         const implRel = `${base}/${fileName}`;
+        const implAbs = path.join(root, implRel);
+        if (rawBody === undefined) {
+          // When switching sources (e.g. Figma -> Storybook) and the new source omits HTML/CSS,
+          // clean up unchanged generator-owned implementation files while preserving local edits.
+          if (clearManagedOnSourceChange && existsSync(implAbs)) {
+            const existingImpl = readFileSync(implAbs, "utf8");
+            const lastManagedImplHash = existingSource?.managedImplHashes?.[implRel];
+            if (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash) {
+              deleteFiles.push(implRel);
+              removals.push(implRel);
+            }
+          }
+          continue;
+        }
         const implAssetError = validateAssetUrls(rawBody);
         if (implAssetError !== null) {
           throw new Error(`Refusing to stage ${implRel}: ${implAssetError}`);
         }
         const nextImpl = `${rawBody.trimEnd()}\n`;
-        const implAbs = path.join(root, implRel);
         let implOwned = true;
         if (existsSync(implAbs)) {
           const existingImpl = readFileSync(implAbs, "utf8");
@@ -1139,7 +1153,7 @@ export function planDesignSystemEmit(
           try {
             const parsed: unknown = parse(readFileSync(specPath, "utf8"));
             if (
-              isPlainRecord(parsed) &&
+              isRecord(parsed) &&
               typeof parsed["title"] === "string" &&
               parsed["title"].trim().length > 0
             ) {
@@ -1298,23 +1312,32 @@ export function applyDesignSystemEmit(
       return { applied: false, plan, findings };
     }
 
-    // Recheck target existence & hashes right before mutation so concurrent saves are never lost
-    assertSnapshotUnchanged(root, preValidationSnapshot);
-
-    const backedUpDirs: string[] = [];
+    const backedUpDirFiles = new Map<string, string[]>();
     const backedUpFiles: string[] = [];
-    const createdFiles: string[] = [];
+    const deletedDirFiles: string[] = [];
+    const deletedFiles: string[] = [];
+    const writtenOverFiles = new Map<string, string>();
+    const createdFiles = new Map<string, string>();
     const createdDirs: string[] = [];
 
     const existingSourceForApply = loadDesignSystemSource(root);
     for (const relDir of plan.deleteDirs) {
       assertOwnedBundleDirForPruning(root, relDir, existingSourceForApply);
       const target = assertSafeRelativePath(root, relDir);
-      if (lstatOrNull(target) !== null) {
-        const backup = path.join(backupRoot, relDir);
-        mkdirSync(path.dirname(backup), { recursive: true });
-        cpSync(target, backup, { recursive: true, dereference: false });
-        backedUpDirs.push(relDir);
+      const dirStat = lstatOrNull(target);
+      if (dirStat !== null && dirStat.isDirectory()) {
+        const fileList: string[] = [];
+        for (const entry of readdirSync(target, { withFileTypes: true })) {
+          const relEntry = `${relDir}/${entry.name}`;
+          if (!entry.isFile() || !preValidationSnapshot.has(relEntry)) {
+            throw new Error(`Refusing to prune unexpected entry "${relEntry}"`);
+          }
+          const backup = path.join(backupRoot, relEntry);
+          mkdirSync(path.dirname(backup), { recursive: true });
+          cpSync(assertSafeRelativePath(root, relEntry), backup, { dereference: false });
+          fileList.push(relEntry);
+        }
+        backedUpDirFiles.set(relDir, fileList);
       }
     }
 
@@ -1328,27 +1351,73 @@ export function applyDesignSystemEmit(
       }
     }
 
+    // Recheck target existence & hashes after backups, right before mutation
+    assertSnapshotUnchanged(root, preValidationSnapshot);
+
+    const writeAtomicFile = (target: string, content: string, mode?: number): void => {
+      const dir = path.dirname(target);
+      mkdirSync(dir, { recursive: true });
+      const tmpPath = path.join(dir, `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`);
+      try {
+        writeFileSync(tmpPath, content, {
+          encoding: "utf8",
+          flag: "wx",
+          ...(mode !== undefined ? { mode } : {}),
+        });
+        renameSync(tmpPath, target);
+      } catch (err) {
+        rmSync(tmpPath, { force: true });
+        throw err;
+      }
+    };
+
     try {
       for (const relDir of plan.deleteDirs) {
-        rmSync(assertSafeRelativePath(root, relDir), { recursive: true, force: true });
+        const targetDir = assertSafeRelativePath(root, relDir);
+        const dirStat = lstatOrNull(targetDir);
+        if (dirStat !== null && dirStat.isDirectory()) {
+          assertOwnedBundleDirForPruning(root, relDir, existingSourceForApply);
+          const verifiedFiles = backedUpDirFiles.get(relDir) ?? [];
+          for (const relEntry of verifiedFiles) {
+            unlinkSync(assertSafeRelativePath(root, relEntry));
+            deletedDirFiles.push(relEntry);
+          }
+          rmdirSync(targetDir);
+        }
       }
       for (const relFile of plan.deleteFiles) {
-        rmSync(assertSafeRelativePath(root, relFile), { force: true });
+        const target = assertSafeRelativePath(root, relFile);
+        if (lstatOrNull(target) !== null) {
+          unlinkSync(target);
+          deletedFiles.push(relFile);
+        }
       }
       for (const [relPath, content] of plan.writes) {
         const target = assertSafeRelativePath(root, relPath);
-        const existed = lstatOrNull(target) !== null;
+        const existingStat = lstatOrNull(target);
+        const existed = existingStat !== null;
         collectMissingParentDirs(root, relPath, createdDirs);
-        if (!existed) createdFiles.push(relPath);
-        mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(target, content, "utf8");
+        writeAtomicFile(target, content, existingStat !== null ? existingStat.mode & 0o777 : undefined);
+        const writtenHash = sha256Hex(content);
+        if (existed) {
+          writtenOverFiles.set(relPath, writtenHash);
+        } else {
+          createdFiles.set(relPath, writtenHash);
+        }
       }
     } catch (commitError) {
       const restoreErrors: string[] = [];
 
-      for (const relPath of createdFiles) {
+      for (const [relPath, expectedHash] of createdFiles) {
         try {
-          rmSync(assertSafeRelativePath(root, relPath), { force: true });
+          const target = assertSafeRelativePath(root, relPath);
+          const stat = lstatOrNull(target);
+          if (stat === null) continue;
+          if (!stat.isFile() || sha256Hex(readFileSync(target, "utf8")) !== expectedHash) {
+            restoreErrors.push(`${relPath}: modified concurrently during rollback; refusing to delete`);
+            continue;
+          }
+          unlinkSync(target);
         } catch (err) {
           restoreErrors.push(`${relPath}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -1360,19 +1429,32 @@ export function applyDesignSystemEmit(
           // Directory may still hold pre-existing files
         }
       }
-      for (const relDir of backedUpDirs) {
+      for (const relEntry of [...deletedDirFiles, ...deletedFiles]) {
         try {
-          const target = assertSafeRelativePath(root, relDir);
-          rmSync(target, { recursive: true, force: true });
+          const target = assertSafeRelativePath(root, relEntry);
+          if (lstatOrNull(target) !== null) {
+            restoreErrors.push(`${relEntry}: recreated concurrently during rollback; refusing to overwrite`);
+            continue;
+          }
           mkdirSync(path.dirname(target), { recursive: true });
-          cpSync(path.join(backupRoot, relDir), target, { recursive: true, dereference: false });
+          cpSync(path.join(backupRoot, relEntry), target, {
+            dereference: false,
+            force: false,
+            errorOnExist: true,
+          });
         } catch (err) {
-          restoreErrors.push(`${relDir}: ${err instanceof Error ? err.message : String(err)}`);
+          restoreErrors.push(`${relEntry}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      for (const relFile of backedUpFiles) {
+      for (const [relFile, expectedHash] of writtenOverFiles) {
+        if (!backedUpFiles.includes(relFile)) continue;
         try {
           const target = assertSafeRelativePath(root, relFile);
+          const stat = lstatOrNull(target);
+          if (stat !== null && (!stat.isFile() || sha256Hex(readFileSync(target, "utf8")) !== expectedHash)) {
+            restoreErrors.push(`${relFile}: modified concurrently during rollback; refusing to overwrite`);
+            continue;
+          }
           mkdirSync(path.dirname(target), { recursive: true });
           cpSync(path.join(backupRoot, relFile), target, { dereference: false });
         } catch (err) {

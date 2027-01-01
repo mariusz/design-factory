@@ -269,5 +269,104 @@ describe("Figma design system adapter", () => {
     expect(layeredShadow.tokens["--shadow-elevated"]).toBe(
       "var(--shadow-base), 0px 4px 12px rgba(0, 0, 0, 0.14)",
     );
+
+    // Rejects malformed Figma Variables payloads, non-numeric alpha, and undeclared mode keys
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: { v1: { id: "v1" } },
+          variableCollections: { c1: {} },
+        },
+      }),
+    ).toThrow(/Invalid Figma Variables JSON/);
+
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: {
+            v1: {
+              name: "color/accent",
+              resolvedType: "COLOR",
+              variableCollectionId: "c1",
+              valuesByMode: { m1: { r: 1, g: 0, b: 0, a: "0.5" } },
+            },
+          },
+          variableCollections: {
+            c1: { name: "Tokens", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }] },
+          },
+        },
+      }),
+    ).toThrow(/Invalid Figma color alpha/);
+
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: {
+            v1: {
+              name: "color/accent",
+              resolvedType: "COLOR",
+              variableCollectionId: "c1",
+              valuesByMode: { unknownMode: { r: 1, g: 0, b: 0, a: 1 } },
+            },
+          },
+          variableCollections: {
+            c1: { name: "Tokens", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }] },
+          },
+        },
+      }),
+    ).toThrow(/undeclared mode/);
+
+    // DTCG group named meta.variables is not misclassified as Figma REST envelope
+    const dtcgMeta = parseFigmaPayloadToIR({
+      meta: {
+        variables: {
+          accent: { $type: "color", $value: "#1d4ed8" },
+        },
+      },
+    });
+    expect(dtcgMeta.tokens["--meta-variables-accent"]).toBe("#1d4ed8");
+
+    // Rejects empty valuesByMode
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: {
+            v1: { name: "color/accent", resolvedType: "COLOR", variableCollectionId: "c1", valuesByMode: {} },
+          },
+          variableCollections: {
+            c1: { name: "Tokens", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }] },
+          },
+        },
+      }),
+    ).toThrow(/empty valuesByMode/);
+
+    // Rejects duplicate effective variable IDs and ambiguous REST+DTCG payloads
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: {
+            k1: { id: "dup", name: "color/a", resolvedType: "COLOR", variableCollectionId: "c1", valuesByMode: { m1: { r: 1, g: 0, b: 0 } } },
+            k2: { id: "dup", name: "color/b", resolvedType: "COLOR", variableCollectionId: "c1", valuesByMode: { m1: { r: 0, g: 1, b: 0 } } },
+          },
+          variableCollections: {
+            c1: { name: "Tokens", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }] },
+          },
+        },
+      }),
+    ).toThrow(/Duplicate Figma variable id/);
+
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variables: {
+            v1: { name: "color/a", resolvedType: "COLOR", variableCollectionId: "c1", valuesByMode: { m1: { r: 1, g: 0, b: 0 } } },
+          },
+          variableCollections: {
+            c1: { name: "Tokens", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }] },
+          },
+        },
+        extra: { $type: "color", $value: "#111111" },
+      }),
+    ).toThrow(/Ambiguous Figma payload/);
   });
 });

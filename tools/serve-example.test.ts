@@ -81,6 +81,8 @@ describe("serve-example", () => {
     const components = sendInProcessRequest("/design-system/components.html");
     expect(components.status).toBe(200);
     expect(components.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(components.headers["content-security-policy"]).toContain("form-action 'none'");
+    expect(components.headers["content-security-policy"]).toContain("script-src 'none'");
     expect(components.body).toContain("Base components");
 
     const layout = sendInProcessRequest("/design-system/layouts/sidebar-workspace.html");

@@ -13,13 +13,13 @@ const SCHEMA_DIR = path.join(ROOT, "vendor/open-factory-spec/schemas");
 
 type JsonSchema = Record<string, unknown>;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function readJson(filePath: string): JsonSchema {
   const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-  if (!isPlainRecord(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error(`Expected JSON object in ${filePath}`);
   }
   return parsed;
@@ -79,7 +79,7 @@ function extractTransitionTargets(to: unknown): string[] {
     const targets: string[] = [];
 
     for (const item of to) {
-      if (isPlainRecord(item) && typeof item["stage"] === "string") {
+      if (isRecord(item) && typeof item["stage"] === "string") {
         targets.push(item["stage"]);
       }
     }
@@ -96,12 +96,12 @@ function validateBlueprintScope(
   findings: string[],
 ) {
   const rawStages = scope["stages"];
-  const stagesObj = isPlainRecord(rawStages) ? rawStages : undefined;
+  const stagesObj = isRecord(rawStages) ? rawStages : undefined;
 
   const declaredStages = new Set(stagesObj ? Object.keys(stagesObj) : []);
 
   const rawStart = scope["start"];
-  if (isPlainRecord(rawStart)) {
+  if (isRecord(rawStart)) {
     const startTo = rawStart["to"];
 
     for (const target of extractTransitionTargets(startTo)) {
@@ -116,7 +116,7 @@ function validateBlueprintScope(
   if (stagesObj === undefined) return;
 
   for (const [stageName, stageValue] of Object.entries(stagesObj)) {
-    if (!isPlainRecord(stageValue)) continue;
+    if (!isRecord(stageValue)) continue;
 
     const stagePath = `${scopePath}.stages.${stageName}`;
 
@@ -128,7 +128,7 @@ function validateBlueprintScope(
       }
     }
 
-    if (isPlainRecord(stageValue["stages"])) {
+    if (isRecord(stageValue["stages"])) {
       validateBlueprintScope(stageValue, stagePath, findings);
     }
   }
@@ -145,11 +145,11 @@ function listWorkerDirs(root: string) {
 }
 
 function collectStagePromptFiles(stage: unknown, files: string[]) {
-  if (!isPlainRecord(stage)) return;
+  if (!isRecord(stage)) return;
 
   const prompt = stage["prompt"];
 
-  if (isPlainRecord(prompt)) {
+  if (isRecord(prompt)) {
     const file = prompt["file"];
 
     if (typeof file === "string") files.push(file);
@@ -157,7 +157,7 @@ function collectStagePromptFiles(stage: unknown, files: string[]) {
 
   const nested = stage["stages"];
 
-  if (isPlainRecord(nested)) {
+  if (isRecord(nested)) {
     for (const child of Object.values(nested)) {
       collectStagePromptFiles(child, files);
     }
@@ -165,13 +165,13 @@ function collectStagePromptFiles(stage: unknown, files: string[]) {
 }
 
 function collectStageWorkers(stage: unknown, workers: string[]) {
-  if (!isPlainRecord(stage)) return;
+  if (!isRecord(stage)) return;
 
   if (typeof stage["worker"] === "string") workers.push(stage["worker"]);
 
   const nested = stage["stages"];
 
-  if (isPlainRecord(nested)) {
+  if (isRecord(nested)) {
     for (const child of Object.values(nested)) {
       collectStageWorkers(child, workers);
     }
@@ -207,9 +207,9 @@ export function validateFactory(root: string) {
     findings.push(...formatAjvErrors(validateFactoryDoc.errors).map((item) => `factory.yaml: ${item}`));
   }
 
-  const factoryRecord: Record<string, unknown> = isPlainRecord(factory) ? factory : {};
+  const factoryRecord: Record<string, unknown> = isRecord(factory) ? factory : {};
   const rawBlueprint = factoryRecord["blueprint"];
-  const blueprint = isPlainRecord(rawBlueprint) ? rawBlueprint : undefined;
+  const blueprint = isRecord(rawBlueprint) ? rawBlueprint : undefined;
 
   const workerDirs = listWorkerDirs(root);
   const validateWorker = ajv.getSchema("worker.schema.json");
@@ -241,7 +241,7 @@ export function validateFactory(root: string) {
         findings.push(`workers/${name}/worker.md has an empty prompt`);
       }
 
-      const dataRecord = isPlainRecord(data) ? data : undefined;
+      const dataRecord = isRecord(data) ? data : undefined;
       const role = dataRecord?.["workerRole"];
 
       if (role === "foreman") foremen.push(name);
@@ -293,7 +293,7 @@ export function validateFactory(root: string) {
   }
 
   const rawDefaults = factoryRecord["workerDefaults"];
-  const defaults = isPlainRecord(rawDefaults) ? rawDefaults : undefined;
+  const defaults = isRecord(rawDefaults) ? rawDefaults : undefined;
   const defaultRunner = defaults?.["runner"];
 
   if (typeof defaultRunner === "string" && !isValidRunner(root, defaultRunner)) {
@@ -305,7 +305,7 @@ export function validateFactory(root: string) {
   }
 
   const blueprintStages = blueprint?.["stages"];
-  if (isPlainRecord(blueprintStages)) {
+  if (isRecord(blueprintStages)) {
     const promptFiles: string[] = [];
     const stageWorkers: string[] = [];
 

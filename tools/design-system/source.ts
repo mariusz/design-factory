@@ -96,19 +96,33 @@ function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, field
       message: `${fieldPath} must not contain query parameters or fragments`,
     });
   }
+
+  if (
+    /\b(?:bearer|basic)\s+\S+/i.test(value) ||
+    /\bauthorization\s*:/i.test(value) ||
+    /(?:^|[\s;])(?:x-figma-token|api[_-]?key|access[_-]?token|secret|password)\s*[:=]/i.test(value)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must not contain credential or authorization header values`,
+    });
+  }
 }
 
 function assertNoForbiddenSecretKeys(
   value: unknown,
   ctx: z.RefinementCtx,
   currentPath: readonly (string | number)[] = [],
+  seen: Set<object> = new Set(),
 ): void {
+  if (value === null || typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
+
   if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoForbiddenSecretKeys(item, ctx, [...currentPath, index]));
+    value.forEach((item, index) => assertNoForbiddenSecretKeys(item, ctx, [...currentPath, index], seen));
     return;
   }
-
-  if (value === null || typeof value !== "object") return;
 
   const isSlugMap =
     (currentPath.length === 2 && currentPath[0] === "library" && currentPath[1] === "components") ||
@@ -127,7 +141,7 @@ function assertNoForbiddenSecretKeys(
         message: `credential-like key "${key}" is forbidden in ${SOURCE_MANIFEST_PATH}`,
       });
     }
-    assertNoForbiddenSecretKeys(child, ctx, [...currentPath, key]);
+    assertNoForbiddenSecretKeys(child, ctx, [...currentPath, key], seen);
   }
 }
 

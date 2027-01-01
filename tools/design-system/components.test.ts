@@ -147,6 +147,13 @@ describe("design system component bundles", () => {
         `title: Action Button\nanatomy:\n  root:\n    type: container\n    role: button\ndefault:\n  layout:\n    - root\n  elements:\n    root:\n      styles:\n        backgroundColor:\n          $token: --missing-token\n          $type: color\n`,
       );
       expect(validateDesignSystemComponents(dir).join("\n")).toMatch(/--missing-token.*not defined/);
+
+      // Path traversal in guidelines checks[].to is rejected
+      writeFileSync(
+        path.join(dir, "design-system/components/action-button/guidelines.yaml"),
+        `meta:\n  concern: action-button\n  status: proposed\nbehavior:\n  - statement: "Escape test."\n    level: should\n    checks:\n      - to: "../../../../etc/passwd"\n`,
+      );
+      expect(validateDesignSystemComponents(dir).join("\n")).toMatch(/must stay inside the repository/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

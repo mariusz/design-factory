@@ -430,6 +430,49 @@ describe("design system staged atomic emitter", () => {
           components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }],
         }),
       ).toThrow(/Malformed managed markers/);
+
+      // Pruning against shipped README heading (`## Base component bundles (`design-system/components/`)`) in an isolated workspace replaces pristine table in-place
+      const isolatedDir = copyRepo("ds-emit-readme-");
+      try {
+        rmSync(path.join(isolatedDir, "design-system/components/button"), { recursive: true, force: true });
+        writeFileSync(
+          path.join(isolatedDir, "design-system/README.md"),
+          `# Base design system\n\n## Base component bundles (\`design-system/components/\`)\n\n| Component | Folder | Category |\n| --- | --- | --- |\n| Button | [\`components/button/\`](components/button/description.md) | action |\n| Stacked outcome bars | [\`components/outcome-bars/\`](components/outcome-bars/description.md) | data-display |\n`,
+        );
+        const prunePlan = planDesignSystemEmit(
+          isolatedDir,
+          {
+            ...sampleConnectedIR,
+            tokens: {},
+            modes: undefined,
+            components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }],
+          },
+          { pruneOrphans: true },
+        );
+        const nextReadme = prunePlan.writes.get("design-system/README.md") ?? "";
+        expect(nextReadme.match(/\| Component \| Folder \| Category \|/g)).toHaveLength(1);
+        expect(nextReadme).toContain("components/tag/description.md");
+        expect(nextReadme).not.toContain("components/outcome-bars/description.md");
+
+        // Hand-edited row title in README is preserved rather than overwritten
+        writeFileSync(
+          path.join(isolatedDir, "design-system/README.md"),
+          `# Base design system\n\n## Base component bundles (\`design-system/components/\`)\n\n| Component | Folder | Category |\n| --- | --- | --- |\n| Custom Button Name | [\`components/button/\`](components/button/description.md) | action |\n`,
+        );
+        const customPlan = planDesignSystemEmit(
+          isolatedDir,
+          {
+            ...sampleConnectedIR,
+            tokens: {},
+            modes: undefined,
+            components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }],
+          },
+          { pruneOrphans: true },
+        );
+        expect(customPlan.writes.get("design-system/README.md")).toContain("Custom Button Name");
+      } finally {
+        rmSync(isolatedDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

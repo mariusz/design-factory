@@ -6,6 +6,7 @@ import { validateDocument } from "@directededges/specs-schema-core";
 import { parse } from "yaml";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
+import { isRecord } from "./ir.ts";
 import { loadDesignSystemSource } from "./source.ts";
 import { extractReferencedCssTokens, extractRootTokenMap } from "./tokens.ts";
 
@@ -44,20 +45,6 @@ export type SpectacularComponentSpec = {
   readonly [key: string]: unknown;
 };
 
-type GuidelineReference = {
-  readonly to?: string;
-  readonly href?: string;
-};
-
-type GuidelineEntry = {
-  readonly statement: string;
-  readonly level: string;
-  readonly alternatives?: readonly GuidelineReference[];
-  readonly instead?: string;
-  readonly checkedBy?: string;
-  readonly checks?: readonly GuidelineReference[];
-};
-
 export type SpectacularGuidelinesDoc = {
   readonly meta?: {
     readonly concern?: string;
@@ -80,66 +67,74 @@ export type ValidateComponentsOptions = {
   readonly repoRoot?: string;
 };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function isAnatomyMap(
   value: unknown,
 ): value is Readonly<Record<string, { readonly type: unknown; readonly instanceOf?: unknown }>> {
-  if (!isPlainRecord(value)) return false;
-  return Object.values(value).every((item) => isPlainRecord(item) && "type" in item);
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => isRecord(item) && "type" in item);
 }
 
 function isSpectacularComponentSpec(value: unknown): value is SpectacularComponentSpec {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecord(value)) return false;
+  const props = value["props"];
+  const variants = value["variants"];
   return (
     typeof value["title"] === "string" &&
     isAnatomyMap(value["anatomy"]) &&
-    isPlainRecord(value["default"])
+    isRecord(value["default"]) &&
+    (props === undefined || isRecord(props)) &&
+    (variants === undefined || (Array.isArray(variants) && variants.every((item) => isRecord(item))))
   );
 }
 
 function isSpectacularGuidelinesDoc(value: unknown): value is SpectacularGuidelinesDoc {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecord(value)) return false;
   const meta = value["meta"];
-  if (meta !== undefined && !isPlainRecord(meta)) return false;
+  if (meta !== undefined) {
+    if (!isRecord(meta)) return false;
+    if (meta["concern"] !== undefined && typeof meta["concern"] !== "string") return false;
+    if (meta["status"] !== undefined && typeof meta["status"] !== "string") return false;
+  }
   return true;
 }
 
-function extractGuidelineReferences(value: unknown): readonly GuidelineReference[] {
+function extractRefTargets(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  const refs: GuidelineReference[] = [];
+  const targets: string[] = [];
   for (const item of value) {
-    if (!isPlainRecord(item)) continue;
-    const to = typeof item["to"] === "string" ? item["to"] : undefined;
-    const href = typeof item["href"] === "string" ? item["href"] : undefined;
-    refs.push({
-      ...(to !== undefined ? { to } : {}),
-      ...(href !== undefined ? { href } : {}),
-    });
+    if (isRecord(item) && typeof item["to"] === "string") {
+      targets.push(item["to"]);
+    }
   }
-  return refs;
+  return targets;
 }
 
-function extractGuidelineEntries(value: unknown): readonly GuidelineEntry[] | undefined {
+function extractGuidelineSectionRefs(value: unknown): {
+  readonly count: number;
+  readonly alternativeTargets: readonly string[];
+  readonly checkTargets: readonly string[];
+} | undefined {
   if (!Array.isArray(value)) return undefined;
-  const entries: GuidelineEntry[] = [];
+  const alternativeTargets: string[] = [];
+  const checkTargets: string[] = [];
   for (const item of value) {
-    if (!isPlainRecord(item)) continue;
-    if (typeof item["statement"] !== "string" || typeof item["level"] !== "string") continue;
-    const alternatives = extractGuidelineReferences(item["alternatives"]);
-    const checks = extractGuidelineReferences(item["checks"]);
-    entries.push({
-      statement: item["statement"],
-      level: item["level"],
-      ...(alternatives.length > 0 ? { alternatives } : {}),
-      ...(typeof item["instead"] === "string" ? { instead: item["instead"] } : {}),
-      ...(typeof item["checkedBy"] === "string" ? { checkedBy: item["checkedBy"] } : {}),
-      ...(checks.length > 0 ? { checks } : {}),
-    });
+    if (!isRecord(item)) continue;
+    alternativeTargets.push(...extractRefTargets(item["alternatives"]));
+    checkTargets.push(...extractRefTargets(item["checks"]));
   }
-  return entries;
+  return { count: value.length, alternativeTargets, checkTargets };
+}
+
+function existsContainedTarget(baseDir: string, relativePath: string): boolean {
+  const candidate = path.resolve(baseDir, relativePath);
+  if (!existsSync(candidate)) return false;
+  try {
+    const realBase = realpathSync(baseDir);
+    const realCandidate = realpathSync(candidate);
+    return realCandidate !== realBase && realCandidate.startsWith(`${realBase}${path.sep}`);
+  } catch {
+    return false;
+  }
 }
 
 function collectSpecTokens(value: unknown, tokens: Set<string>): void {
@@ -147,7 +142,7 @@ function collectSpecTokens(value: unknown, tokens: Set<string>): void {
     for (const item of value) collectSpecTokens(item, tokens);
     return;
   }
-  if (!isPlainRecord(value)) return;
+  if (!isRecord(value)) return;
 
   if (typeof value["$token"] === "string") {
     tokens.add(value["$token"]);
@@ -345,24 +340,28 @@ export function validateDesignSystemComponents(
         );
       }
 
-      if (specResult.valid && isSpectacularComponentSpec(parsedSpec)) {
-        const spec = parsedSpec;
-        const specTokens = new Set<string>();
-        collectSpecTokens(spec, specTokens);
+      if (specResult.valid) {
+        if (!isSpectacularComponentSpec(parsedSpec)) {
+          findings.push(`${prefix}/spec.yaml: unexpected component spec structure`);
+        } else {
+          const spec = parsedSpec;
+          const specTokens = new Set<string>();
+          collectSpecTokens(spec, specTokens);
 
-        if (!relaxedMarkup && specTokens.size === 0) {
-          findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
-        }
-
-        for (const token of specTokens) {
-          if (!validTokens.has(token)) {
-            findings.push(`${prefix}/spec.yaml: token ${token} is not defined in tokens.css`);
+          if (!relaxedMarkup && specTokens.size === 0) {
+            findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
           }
-        }
 
-        for (const ref of collectSpecInstanceRefs(spec)) {
-          if (!slugSet.has(ref)) {
-            findings.push(`${prefix}/spec.yaml: instanceOf "${ref}" does not match a known component`);
+          for (const token of specTokens) {
+            if (!validTokens.has(token)) {
+              findings.push(`${prefix}/spec.yaml: token ${token} is not defined in tokens.css`);
+            }
+          }
+
+          for (const ref of collectSpecInstanceRefs(spec)) {
+            if (!slugSet.has(ref)) {
+              findings.push(`${prefix}/spec.yaml: instanceOf "${ref}" does not match a known component`);
+            }
           }
         }
       }
@@ -385,52 +384,64 @@ export function validateDesignSystemComponents(
         );
       }
 
-      if (guidelinesResult.valid && isSpectacularGuidelinesDoc(parsedGuidelines)) {
-        const guidelines = parsedGuidelines;
-        const concern = guidelines.meta?.concern;
-        if (concern !== slug) {
-          findings.push(
-            `${prefix}/guidelines.yaml: meta.concern (${concern ?? "missing"}) must match folder slug (${slug})`,
-          );
-        }
+      if (guidelinesResult.valid) {
+        if (!isSpectacularGuidelinesDoc(parsedGuidelines)) {
+          findings.push(`${prefix}/guidelines.yaml: unexpected guidelines structure`);
+        } else {
+          const guidelines = parsedGuidelines;
+          const concern = guidelines.meta?.concern;
+          if (concern !== slug) {
+            findings.push(
+              `${prefix}/guidelines.yaml: meta.concern (${concern ?? "missing"}) must match folder slug (${slug})`,
+            );
+          }
 
-        let entryCount = 0;
-        for (const section of COMPONENT_GUIDELINE_SECTIONS) {
-          const entries = extractGuidelineEntries(guidelines[section]);
-          if (entries === undefined) continue;
-          entryCount += entries.length;
+          let entryCount = 0;
+          for (const section of COMPONENT_GUIDELINE_SECTIONS) {
+            const sectionRefs = extractGuidelineSectionRefs(guidelines[section]);
+            if (sectionRefs === undefined) continue;
+            entryCount += sectionRefs.count;
 
-          for (const entry of entries) {
-            for (const alt of entry.alternatives ?? []) {
-              if (alt.to !== undefined && !slugSet.has(alt.to)) {
+            for (const altTo of sectionRefs.alternativeTargets) {
+              if (!slugSet.has(altTo)) {
                 findings.push(
-                  `${prefix}/guidelines.yaml: alternative "${alt.to}" does not match a known component`,
+                  `${prefix}/guidelines.yaml: alternative "${altTo}" does not match a known component`,
                 );
               }
             }
-            for (const check of entry.checks ?? []) {
-              if (check.to !== undefined) {
-                const normalizedTarget = path.posix.normalize(check.to.replace(/^\.\//, ""));
-                const isStagedTarget =
-                  normalizedTarget === "tokens.css" ||
-                  normalizedTarget === "DESIGN.md" ||
-                  normalizedTarget.startsWith("design-system/");
-                const existsInTarget = isStagedTarget
-                  ? existsSync(path.join(root, normalizedTarget))
-                  : existsSync(path.join(root, normalizedTarget)) ||
-                    existsSync(path.join(checkRoot, normalizedTarget));
-                if (!existsInTarget) {
-                  findings.push(
-                    `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,
-                  );
-                }
+            for (const checkTo of sectionRefs.checkTargets) {
+              if (path.isAbsolute(checkTo) || checkTo.includes("\\") || checkTo.includes("\0")) {
+                findings.push(
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" must be a safe repo-relative path`,
+                );
+                continue;
+              }
+              const normalizedTarget = path.posix.normalize(checkTo.replace(/^\.\//, ""));
+              if (normalizedTarget === "." || normalizedTarget === ".." || normalizedTarget.startsWith("../")) {
+                findings.push(
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" must stay inside the repository`,
+                );
+                continue;
+              }
+              const isStagedTarget =
+                normalizedTarget === "tokens.css" ||
+                normalizedTarget === "DESIGN.md" ||
+                normalizedTarget.startsWith("design-system/");
+              const existsInTarget = isStagedTarget
+                ? existsContainedTarget(root, normalizedTarget)
+                : existsContainedTarget(root, normalizedTarget) ||
+                  existsContainedTarget(checkRoot, normalizedTarget);
+              if (!existsInTarget) {
+                findings.push(
+                  `${prefix}/guidelines.yaml: check target "${checkTo}" does not exist in the repository`,
+                );
               }
             }
           }
-        }
 
-        if (entryCount === 0) {
-          findings.push(`${prefix}/guidelines.yaml: must define at least one guideline rule`);
+          if (entryCount === 0) {
+            findings.push(`${prefix}/guidelines.yaml: must define at least one guideline rule`);
+          }
         }
       }
     }

@@ -261,6 +261,68 @@ describe("Connected library design system adapter", () => {
       expect(() =>
         loadConnectedLibraryDesignSystem({ root: dir, libraryPath: "decl-only" }),
       ).toThrow(/no resolvable runtime entry/);
+
+      // 7. Preserves exports & framework when style is an array and resolves Node export fallback arrays
+      const arrayExportPkg = path.join(dir, "node_modules/@acme/arr-exports");
+      mkdirSync(path.join(arrayExportPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(arrayExportPkg, "package.json"),
+        JSON.stringify({
+          name: "@acme/arr-exports",
+          version: "1.2.3",
+          style: ["./dist/private.css"],
+          peerDependencies: { react: "^19.0.0" },
+          exports: {
+            "./button": [{ types: "./dist/button.d.ts", import: "./dist/button.js" }, "./dist/button.js"],
+          },
+        }),
+      );
+      writeFileSync(path.join(arrayExportPkg, "dist/button.d.ts"), "export declare const Button: () => void;\n");
+      writeFileSync(path.join(arrayExportPkg, "dist/button.js"), "export const Button = () => {};\n");
+      writeFileSync(path.join(arrayExportPkg, "dist/private.css"), ":root { --arr-accent: #1d4ed8; }\n");
+
+      const arrIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/arr-exports" });
+      expect(arrIr.source.library?.framework).toBe("react");
+      expect(arrIr.source.library?.stylesheet).toBeUndefined();
+      expect(arrIr.components.map((c) => c.exportName)).toEqual(["Button"]);
+      expect(arrIr.source.library?.components?.["button"]?.importPath).toBe("@acme/arr-exports/button");
+
+      // Top-level export array resolves root entry
+      const topArrPkg = path.join(dir, "node_modules/@acme/top-arr");
+      mkdirSync(path.join(topArrPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(topArrPkg, "package.json"),
+        JSON.stringify({ name: "@acme/top-arr", version: "1.0.0", exports: ["./dist/button.js"] }),
+      );
+      writeFileSync(path.join(topArrPkg, "dist/button.d.ts"), "export declare const Button: () => void;\n");
+      writeFileSync(path.join(topArrPkg, "dist/button.js"), "export const Button = () => {};\n");
+      const topArrIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/top-arr" });
+      expect(topArrIr.components.map((c) => c.exportName)).toEqual(["Button"]);
+
+      // Runtime export without declarations marks discovery incomplete; [null, ...] blocks fallback
+      const partialPkg = path.join(dir, "node_modules/@acme/partial-types");
+      mkdirSync(path.join(partialPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(partialPkg, "package.json"),
+        JSON.stringify({
+          name: "@acme/partial-types",
+          version: "1.0.0",
+          exports: {
+            "./card": "./dist/card.js",
+            "./button": "./dist/button.js",
+            "./blocked": [null, "./dist/blocked.js"],
+          },
+        }),
+      );
+      writeFileSync(path.join(partialPkg, "dist/card.d.ts"), "export declare const Card: () => void;\n");
+      writeFileSync(path.join(partialPkg, "dist/card.js"), "export const Card = () => {};\n");
+      writeFileSync(path.join(partialPkg, "dist/button.js"), "export const Button = () => {};\n");
+      writeFileSync(path.join(partialPkg, "dist/blocked.d.ts"), "export declare const Blocked: () => void;\n");
+      writeFileSync(path.join(partialPkg, "dist/blocked.js"), "export const Blocked = () => {};\n");
+
+      const partialIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/partial-types" });
+      expect(partialIr.components.map((c) => c.exportName)).toEqual(["Card"]);
+      expect(partialIr.incompleteComponentDiscovery).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

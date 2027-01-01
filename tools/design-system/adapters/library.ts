@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { z } from "zod";
 
-import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
+import { type DesignSystemIR, type IRComponent, isRecord, parseDesignSystemIR } from "../ir.ts";
 import { NPM_PACKAGE_NAME_PATTERN } from "../source.ts";
 import {
   extractFontFamiliesFromTokenMap,
@@ -20,23 +19,39 @@ export type LibraryAdapterOptions = {
   readonly componentsOnly?: boolean;
 };
 
-const packageJsonSchema = z.object({
-  name: z.string().optional(),
-  version: z.string().optional(),
-  style: z.string().optional(),
-  types: z.string().optional(),
-  typings: z.string().optional(),
-  main: z.string().optional(),
-  module: z.string().optional(),
-  exports: z.unknown().optional(),
-  peerDependencies: z.record(z.string(), z.string()).optional(),
-  dependencies: z.record(z.string(), z.string()).optional(),
-});
+type PackageJsonShape = {
+  readonly version?: string;
+  readonly style?: string;
+  readonly types?: string;
+  readonly typings?: string;
+  readonly main?: string;
+  readonly module?: string;
+  readonly exports?: unknown;
+  readonly peerDependencies?: Readonly<Record<string, unknown>>;
+  readonly dependencies?: Readonly<Record<string, unknown>>;
+};
 
-type PackageJsonShape = z.infer<typeof packageJsonSchema>;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+function parsePackageJson(raw: unknown, pkgJsonPath: string): PackageJsonShape {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid package.json at "${pkgJsonPath}": expected a JSON object`);
+  }
+  const style =
+    typeof raw["style"] === "string"
+      ? raw["style"]
+      : Array.isArray(raw["style"]) && typeof raw["style"][0] === "string"
+        ? raw["style"][0]
+        : undefined;
+  return {
+    ...(typeof raw["version"] === "string" ? { version: raw["version"] } : {}),
+    ...(style !== undefined ? { style } : {}),
+    ...(typeof raw["types"] === "string" ? { types: raw["types"] } : {}),
+    ...(typeof raw["typings"] === "string" ? { typings: raw["typings"] } : {}),
+    ...(typeof raw["main"] === "string" ? { main: raw["main"] } : {}),
+    ...(typeof raw["module"] === "string" ? { module: raw["module"] } : {}),
+    ...("exports" in raw ? { exports: raw["exports"] } : {}),
+    ...(isRecord(raw["peerDependencies"]) ? { peerDependencies: raw["peerDependencies"] } : {}),
+    ...(isRecord(raw["dependencies"]) ? { dependencies: raw["dependencies"] } : {}),
+  };
 }
 
 function assertContainedPath(root: string, candidate: string, label: string): string {
@@ -55,13 +70,19 @@ function assertContainedPath(root: string, candidate: string, label: string): st
   return realFull;
 }
 
+function hasDepKey(pkg: PackageJsonShape, key: string): boolean {
+  return (
+    (pkg.dependencies !== undefined && Object.hasOwn(pkg.dependencies, key)) ||
+    (pkg.peerDependencies !== undefined && Object.hasOwn(pkg.peerDependencies, key))
+  );
+}
+
 function detectFramework(pkg: PackageJsonShape): string {
-  const deps = { ...pkg.dependencies, ...pkg.peerDependencies };
-  if ("react" in deps) return "react";
-  if ("vue" in deps) return "vue";
-  if ("svelte" in deps) return "svelte";
-  if ("solid-js" in deps) return "solid";
-  if ("lit" in deps) return "lit";
+  if (hasDepKey(pkg, "react")) return "react";
+  if (hasDepKey(pkg, "vue")) return "vue";
+  if (hasDepKey(pkg, "svelte")) return "svelte";
+  if (hasDepKey(pkg, "solid-js")) return "solid";
+  if (hasDepKey(pkg, "lit")) return "lit";
   return "web";
 }
 
@@ -73,6 +94,26 @@ function resolveContainedPackageFile(pkgDir: string, relPath: string): string | 
   const realCandidate = realpathSync(candidate);
   if (!realCandidate.startsWith(`${realPkg}${path.sep}`)) return undefined;
   return realCandidate;
+}
+
+function selectNodeExportTarget(target: unknown, depth = 0): unknown {
+  if (depth > 4 || target === null || target === undefined) return null;
+  if (typeof target === "string") {
+    return target.startsWith("./") ? target : null;
+  }
+  if (Array.isArray(target)) {
+    for (const candidate of target) {
+      // In Node's ESM export resolution, null explicitly blocks fallback
+      if (candidate === null) return null;
+      const selected = selectNodeExportTarget(candidate, depth + 1);
+      if (selected !== null) return selected;
+    }
+    return null;
+  }
+  if (isRecord(target)) {
+    return target;
+  }
+  return null;
 }
 
 function extractConditionalExportFile(
@@ -87,7 +128,12 @@ function extractConditionalExportFile(
     if (!predicate(target)) return undefined;
     return resolveContainedPackageFile(pkgDir, target);
   }
-  if (isPlainRecord(target)) {
+  if (Array.isArray(target)) {
+    const selected = selectNodeExportTarget(target, depth + 1);
+    if (selected === null) return undefined;
+    return extractConditionalExportFile(pkgDir, selected, predicate, preferredKeys, depth + 1);
+  }
+  if (isRecord(target)) {
     const orderedKeys = [
       ...preferredKeys.filter((k) => k in target),
       ...Object.keys(target).filter((k) => !preferredKeys.includes(k)),
@@ -114,7 +160,7 @@ function discoverStylesheetEntry(
   const hasExportMap = pkg.exports !== null && pkg.exports !== undefined;
 
   // Prefer public exports CSS subpaths (string or conditional object) over internal pkg.style paths
-  if (hasExportMap && isPlainRecord(pkg.exports)) {
+  if (hasExportMap && isRecord(pkg.exports)) {
     for (const [subpath, target] of Object.entries(pkg.exports)) {
       if (subpath.startsWith("./") && subpath.endsWith(".css")) {
         const resolved = extractConditionalExportFile(pkgDir, target, (f) => f.endsWith(".css"));
@@ -229,6 +275,7 @@ function collectExportTypes(
   target: unknown,
   subpath: string | undefined,
   byFile: Map<string, DiscoveredTypeEntry>,
+  state: { incomplete: boolean },
   rootTarget: unknown = target,
   depth = 0,
 ): void {
@@ -242,10 +289,21 @@ function collectExportTypes(
         ...(subpath !== undefined ? { subpath } : {}),
         ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
       });
+    } else if (resolved === undefined && isRuntimeFilePath(target)) {
+      if (resolveContainedPackageFile(pkgDir, target) !== undefined) {
+        state.incomplete = true;
+      }
     }
     return;
   }
-  if (isPlainRecord(target)) {
+  if (Array.isArray(target)) {
+    // Select the first valid Node export target before checking filesystem declarations
+    const selected = selectNodeExportTarget(target, depth + 1);
+    if (selected === null) return;
+    collectExportTypes(pkgDir, selected, subpath, byFile, state, selected, depth + 1);
+    return;
+  }
+  if (isRecord(target)) {
     // Prefer explicit "types" paired with the selected runtime condition; never mix CJS-only types into ESM
     if (typeof target["types"] === "string") {
       const resolved = resolveContainedPackageFile(pkgDir, target["types"]);
@@ -267,12 +325,13 @@ function collectExportTypes(
     for (const key of orderedKeys) {
       const value = target[key];
       const beforeSize = byFile.size;
+      const beforeIncomplete = state.incomplete;
       if (typeof value === "object" && value !== null) {
-        collectExportTypes(pkgDir, value, subpath, byFile, value, depth + 1);
+        collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
       } else if (typeof value === "string") {
-        collectExportTypes(pkgDir, value, subpath, byFile, value, depth + 1);
+        collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
       }
-      if (byFile.size > beforeSize) return;
+      if (byFile.size > beforeSize || state.incomplete !== beforeIncomplete) return;
     }
   }
 }
@@ -280,32 +339,43 @@ function collectExportTypes(
 function discoverTypeEntries(
   pkgDir: string,
   pkg: PackageJsonShape,
-): { readonly entries: DiscoveredTypeEntry[]; readonly hasRootExport: boolean; readonly rootRuntimePkgRelPath?: string } {
+  isNpmPackage: boolean,
+): {
+  readonly entries: DiscoveredTypeEntry[];
+  readonly hasRootExport: boolean;
+  readonly rootRuntimePkgRelPath?: string;
+  readonly incomplete: boolean;
+} {
   const byFile = new Map<string, DiscoveredTypeEntry>();
+  const state = { incomplete: false };
   let hasRootExport = true;
   let rootExportTarget: unknown = undefined;
 
   // Inspect public package.json exports first so subpath-only packages preserve their public subpaths
   if (pkg.exports !== null && pkg.exports !== undefined) {
-    if (typeof pkg.exports === "string") {
+    if (typeof pkg.exports === "string" || Array.isArray(pkg.exports)) {
       hasRootExport = true;
       rootExportTarget = pkg.exports;
-      collectExportTypes(pkgDir, pkg.exports, undefined, byFile, pkg.exports);
-    } else if (isPlainRecord(pkg.exports)) {
+      collectExportTypes(pkgDir, pkg.exports, undefined, byFile, state, pkg.exports);
+    } else if (isRecord(pkg.exports)) {
       const entries = Object.entries(pkg.exports);
       const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
 
       if (!hasSubpathKeys) {
         hasRootExport = true;
         rootExportTarget = pkg.exports;
-        collectExportTypes(pkgDir, pkg.exports, undefined, byFile, pkg.exports);
+        collectExportTypes(pkgDir, pkg.exports, undefined, byFile, state, pkg.exports);
       } else {
         hasRootExport = entries.some(([k]) => k === ".");
         for (const [exportKey, target] of entries) {
+          if (exportKey.includes("*")) {
+            state.incomplete = true;
+            continue;
+          }
           if (exportKey !== "." && !exportKey.startsWith("./")) continue;
           if (exportKey === ".") rootExportTarget = target;
           const subpath = exportKey === "." ? undefined : exportKey.slice(2);
-          collectExportTypes(pkgDir, target, subpath, byFile, target);
+          collectExportTypes(pkgDir, target, subpath, byFile, state, target);
         }
       }
     }
@@ -314,10 +384,13 @@ function discoverTypeEntries(
   const hasExplicitExports = pkg.exports !== null && pkg.exports !== undefined;
   const hasRootTypeEntry = [...byFile.values()].some((entry) => entry.subpath === undefined);
   const realPkg = realpathSync(pkgDir);
+  const rootRuntimeCandidates = isNpmPackage
+    ? [pkg.module, pkg.main, "index.js"]
+    : [pkg.module, pkg.main, "index.js", "dist/index.js"];
   const fallbackRootRuntime = hasExplicitExports
     ? resolveRuntimeRelForExport(pkgDir, rootExportTarget)
     : (() => {
-        for (const field of [pkg.module, pkg.main, "index.js", "dist/index.js"]) {
+        for (const field of rootRuntimeCandidates) {
           if (typeof field !== "string" || !isRuntimeFilePath(field)) continue;
           const resolved = resolveContainedPackageFile(pkgDir, field);
           if (resolved !== undefined) {
@@ -338,7 +411,7 @@ function discoverTypeEntries(
       if (resolved !== undefined && !byFile.has(resolved)) {
         const runtimePkgRelPath =
           fallbackRootRuntime ??
-          (hasExplicitExports ? undefined : resolveRuntimeRelForExport(pkgDir, undefined, resolved));
+          (hasExplicitExports || isNpmPackage ? undefined : resolveRuntimeRelForExport(pkgDir, undefined, resolved));
         byFile.set(resolved, {
           filePath: resolved,
           ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
@@ -352,6 +425,7 @@ function discoverTypeEntries(
     entries: [...byFile.values()],
     hasRootExport,
     ...(fallbackRootRuntime !== undefined ? { rootRuntimePkgRelPath: fallbackRootRuntime } : {}),
+    incomplete: state.incomplete,
   };
 }
 
@@ -810,13 +884,10 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   }
 
   const pkgJsonPath = resolveContainedPackageFile(pkgDir, "package.json");
-  let pkg: PackageJsonShape = {};
-  if (pkgJsonPath !== undefined) {
-    const parsedPkg = packageJsonSchema.safeParse(JSON.parse(readFileSync(pkgJsonPath, "utf8")));
-    if (parsedPkg.success) {
-      pkg = parsedPkg.data;
-    }
-  }
+  const pkg: PackageJsonShape =
+    pkgJsonPath !== undefined
+      ? parsePackageJson(JSON.parse(readFileSync(pkgJsonPath, "utf8")), pkgJsonPath)
+      : {};
 
   const framework = detectFramework(pkg);
   const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg, libraryPackage !== undefined);
@@ -871,7 +942,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     }
   }
 
-  const discovery = discoverTypeEntries(pkgDir, pkg);
+  const discovery = discoverTypeEntries(pkgDir, pkg, libraryPackage !== undefined);
   const discoveredImports = new Map<string, string>();
   const scanState = { truncated: false };
 
@@ -993,6 +1064,8 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     ...(modes !== undefined ? { modes } : {}),
     typeFamilies,
     components,
-    ...(!isExplicitList && scanState.truncated ? { incompleteComponentDiscovery: true } : {}),
+    ...(!isExplicitList && (scanState.truncated || discovery.incomplete)
+      ? { incompleteComponentDiscovery: true }
+      : {}),
   });
 }

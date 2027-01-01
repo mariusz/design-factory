@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
-import { type DesignSystemIR, parseDesignSystemIR } from "../ir.ts";
+import { type DesignSystemIR, isRecord, parseDesignSystemIR } from "../ir.ts";
 import {
   extractFontFamiliesFromTokenMap,
   normalizeTokenEntries,
@@ -28,10 +29,6 @@ const MAX_DTCG_DEPTH = 32;
 const MAX_DTCG_TOKENS = 5000;
 const MAX_REMOTE_JSON_BYTES = 10 * 1024 * 1024;
 const REMOTE_FETCH_TIMEOUT_MS = 15_000;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 async function readBoundedJsonResponse(response: Response, label: string): Promise<unknown> {
   const contentLength = response.headers.get("content-length");
@@ -101,7 +98,11 @@ function rgbaToCss(color: { r: number; g: number; b: number; a?: number }): stri
 }
 
 function isFigmaFontFamilyVariable(
-  variable: { readonly name: string; readonly resolvedType?: string; readonly scopes?: readonly string[] },
+  variable: {
+    readonly name: string;
+    readonly resolvedType?: string | undefined;
+    readonly scopes?: readonly string[] | undefined;
+  },
 ): boolean {
   if (variable.resolvedType !== undefined && variable.resolvedType !== "STRING") {
     return false;
@@ -124,7 +125,7 @@ function formatDtcgShadow(
     }
     throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: string)`);
   }
-  if (!isPlainRecord(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: ${typeof value})`);
   }
   const rawOffsetX = value["offsetX"];
@@ -213,7 +214,7 @@ function formatDtcgValue(
     );
   }
 
-  if (isPlainRecord(value)) {
+  if (isRecord(value)) {
     if (
       tokenType === "shadow" ||
       ("offsetX" in value && "offsetY" in value && "blur" in value && "color" in value)
@@ -312,7 +313,7 @@ function collectDtcgRawNodes(
   }
 
   for (const [key, child] of Object.entries(node)) {
-    if (key === "$root" && isPlainRecord(child)) {
+    if (key === "$root" && isRecord(child)) {
       collectDtcgRawNodes(
         child,
         prefix,
@@ -324,7 +325,7 @@ function collectDtcgRawNodes(
       continue;
     }
     if (key.startsWith("$")) continue;
-    if (isPlainRecord(child)) {
+    if (isRecord(child)) {
       collectDtcgRawNodes(
         child,
         [...prefix, key],
@@ -371,34 +372,47 @@ function collectDtcgTokens(
   }
 }
 
-function isFigmaVariablesPayload(payload: unknown): payload is {
-  meta: {
-    variables: Record<
-      string,
-      {
-        id?: string;
-        name: string;
-        resolvedType?: string;
-        scopes?: readonly string[];
-        variableCollectionId: string;
-        valuesByMode: Record<string, unknown>;
-      }
-    >;
-    variableCollections: Record<
-      string,
-      {
-        id?: string;
-        name: string;
-        defaultModeId: string;
-        modes: readonly { modeId: string; name: string }[];
-      }
-    >;
-  };
-} {
-  if (!isPlainRecord(payload)) return false;
+const figmaVariableSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  resolvedType: z.string().optional(),
+  scopes: z.array(z.string()).optional(),
+  variableCollectionId: z.string().min(1),
+  valuesByMode: z.record(z.string(), z.unknown()),
+});
+
+const figmaCollectionSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  defaultModeId: z.string().min(1),
+  modes: z.array(
+    z.object({
+      modeId: z.string().min(1),
+      name: z.string().min(1),
+    }),
+  ),
+});
+
+const figmaVariablesPayloadSchema = z.object({
+  meta: z.object({
+    variables: z.record(z.string(), figmaVariableSchema),
+    variableCollections: z.record(z.string(), figmaCollectionSchema),
+  }),
+});
+
+function containsDtcgValue(value: unknown, depth = 0): boolean {
+  if (depth > MAX_DTCG_DEPTH || !isRecord(value)) return false;
+  if ("$value" in value) return true;
+  for (const child of Object.values(value)) {
+    if (containsDtcgValue(child, depth + 1)) return true;
+  }
+  return false;
+}
+
+function hasFigmaVariablesEnvelope(payload: unknown): boolean {
+  if (!isRecord(payload)) return false;
   const meta = payload["meta"];
-  if (!isPlainRecord(meta)) return false;
-  return isPlainRecord(meta["variables"]) && isPlainRecord(meta["variableCollections"]);
+  return isRecord(meta) && ("variables" in meta || "variableCollections" in meta);
 }
 
 const DIMENSION_FLOAT_SCOPES = new Set([
@@ -422,7 +436,7 @@ function formatFigmaVariableValue(
   variableName: string,
   scopes?: readonly string[],
 ): string {
-  if (isPlainRecord(rawValue)) {
+  if (isRecord(rawValue)) {
     if (rawValue["type"] === "VARIABLE_ALIAS" && typeof rawValue["id"] === "string") {
       const target = idToTokenName.get(rawValue["id"]);
       if (target === undefined) {
@@ -435,6 +449,9 @@ function formatFigmaVariableValue(
     const b = rawValue["b"];
     const a = rawValue["a"];
     if (typeof r === "number" && typeof g === "number" && typeof b === "number") {
+      if (a !== undefined && (typeof a !== "number" || !Number.isFinite(a))) {
+        throw new Error(`Invalid Figma color alpha for "${variableName}"`);
+      }
       return rgbaToCss(typeof a === "number" ? { r, g, b, a } : { r, g, b });
     }
   }
@@ -498,7 +515,7 @@ export function parseFigmaPayloadToIR(
 ): DesignSystemIR {
   // 1. Canonical DesignSystemIR emitted by an agent from Figma MCP
   if (
-    isPlainRecord(payload) &&
+    isRecord(payload) &&
     payload["schemaVersion"] === "1" &&
     "tokens" in payload &&
     "components" in payload
@@ -544,14 +561,33 @@ export function parseFigmaPayloadToIR(
   }
 
   // 2. Figma Variables REST API JSON
-  if (isFigmaVariablesPayload(payload)) {
-    const { variables, variableCollections } = payload.meta;
+  if (hasFigmaVariablesEnvelope(payload)) {
+    const parsedFigma = figmaVariablesPayloadSchema.safeParse(payload);
+    const hasDtcg = containsDtcgValue(payload);
+    if (parsedFigma.success && hasDtcg) {
+      throw new Error(
+        "Ambiguous Figma payload: contains both a Figma Variables REST envelope and W3C DTCG $value tokens",
+      );
+    }
+    if (!parsedFigma.success && !hasDtcg) {
+      const detail = parsedFigma.error.issues
+        .map((issue) => `${issue.path.join(".") || "payload"}: ${issue.message}`)
+        .join("; ");
+      throw new Error(`Invalid Figma Variables JSON: ${detail}`);
+    }
+    if (parsedFigma.success) {
+    const { variables, variableCollections } = parsedFigma.data.meta;
+    const collectionById = new Map(Object.entries(variableCollections));
     const idToTokenName = new Map<string, string>();
     const seenNormalizedByCollection = new Map<string, { readonly name: string; readonly collectionId: string }>();
 
     const variableById = new Map<string, (typeof variables)[string]>();
     for (const [id, variable] of Object.entries(variables)) {
-      variableById.set(variable.id ?? id, variable);
+      const effectiveId = variable.id ?? id;
+      if (variableById.has(effectiveId)) {
+        throw new Error(`Duplicate Figma variable id "${effectiveId}"`);
+      }
+      variableById.set(effectiveId, variable);
       const normalized = normalizeTokenName(variable.name);
       const existing = seenNormalizedByCollection.get(normalized);
       if (existing !== undefined) {
@@ -563,19 +599,27 @@ export function parseFigmaPayloadToIR(
         name: variable.name,
         collectionId: variable.variableCollectionId,
       });
-      idToTokenName.set(variable.id ?? id, normalized);
+      idToTokenName.set(effectiveId, normalized);
     }
 
     const defaultEntries: RawTokenEntry[] = [];
     const secondaryModeEntries = new Map<string, RawTokenEntry[]>();
     const fontFamilies = new Set<string>();
+    const fontTokenNames = new Set<string>();
     const requestedMode = options.figmaMode?.trim().toLowerCase();
     const availableModes = new Set<string>();
     let matchedRequestedMode = false;
 
-    for (const collection of Object.values(variableCollections)) {
+    for (const collection of collectionById.values()) {
+      const seenModeIds = new Set<string>();
       const seenModeSlugs = new Map<string, string>();
       for (const mode of collection.modes) {
+        if (seenModeIds.has(mode.modeId)) {
+          throw new Error(
+            `Duplicate Figma modeId "${mode.modeId}" in collection "${collection.name}"`,
+          );
+        }
+        seenModeIds.add(mode.modeId);
         availableModes.add(mode.name);
         if (requestedMode !== undefined && mode.name.toLowerCase() === requestedMode) {
           matchedRequestedMode = true;
@@ -589,6 +633,11 @@ export function parseFigmaPayloadToIR(
         }
         seenModeSlugs.set(slug, mode.name);
       }
+      if (!seenModeIds.has(collection.defaultModeId)) {
+        throw new Error(
+          `Figma collection "${collection.name}" defaultModeId "${collection.defaultModeId}" is not declared in its modes`,
+        );
+      }
     }
 
     if (requestedMode !== undefined && !matchedRequestedMode) {
@@ -597,6 +646,9 @@ export function parseFigmaPayloadToIR(
       );
     }
 
+    const readModeValue = (valuesByMode: Record<string, unknown>, modeId: string): unknown =>
+      Object.hasOwn(valuesByMode, modeId) ? valuesByMode[modeId] : undefined;
+
     const resolveStringAliasForMode = (
       rawVal: unknown,
       preferredModeId: string,
@@ -604,20 +656,20 @@ export function parseFigmaPayloadToIR(
       visited = new Set<string>(),
     ): string | undefined => {
       if (typeof rawVal === "string") return rawVal.trim();
-      if (isPlainRecord(rawVal)) {
+      if (isRecord(rawVal)) {
         if (rawVal["type"] === "VARIABLE_ALIAS" && typeof rawVal["id"] === "string" && !visited.has(rawVal["id"])) {
           const aliasId = rawVal["id"];
           visited.add(aliasId);
           const targetVar = variableById.get(aliasId);
           if (targetVar === undefined) return undefined;
-          const targetCol = variableCollections[targetVar.variableCollectionId];
+          const targetCol = collectionById.get(targetVar.variableCollectionId);
           const namedModeId = targetCol?.modes.find(
             (m) => m.name.toLowerCase() === preferredModeName.toLowerCase(),
           )?.modeId;
           const targetVal =
-            targetVar.valuesByMode[preferredModeId] ??
-            (namedModeId !== undefined ? targetVar.valuesByMode[namedModeId] : undefined) ??
-            (targetCol !== undefined ? targetVar.valuesByMode[targetCol.defaultModeId] : undefined) ??
+            readModeValue(targetVar.valuesByMode, preferredModeId) ??
+            (namedModeId !== undefined ? readModeValue(targetVar.valuesByMode, namedModeId) : undefined) ??
+            (targetCol !== undefined ? readModeValue(targetVar.valuesByMode, targetCol.defaultModeId) : undefined) ??
             Object.values(targetVar.valuesByMode)[0];
           return resolveStringAliasForMode(targetVal, preferredModeId, preferredModeName, visited);
         }
@@ -626,11 +678,26 @@ export function parseFigmaPayloadToIR(
     };
 
     for (const variable of Object.values(variables)) {
-      const collection = variableCollections[variable.variableCollectionId];
+      const collection = collectionById.get(variable.variableCollectionId);
       if (collection === undefined) {
         throw new Error(
           `Figma variable "${variable.name}" references missing collection "${variable.variableCollectionId}"`,
         );
+      }
+
+      const declaredModeIds = new Set(collection.modes.map((m) => m.modeId));
+      const modeKeys = Object.keys(variable.valuesByMode);
+      if (modeKeys.length === 0) {
+        throw new Error(
+          `Figma variable "${variable.name}" has an empty valuesByMode map`,
+        );
+      }
+      for (const modeId of modeKeys) {
+        if (!declaredModeIds.has(modeId)) {
+          throw new Error(
+            `Figma variable "${variable.name}" has value for undeclared mode "${modeId}" in collection "${collection.name}"`,
+          );
+        }
       }
 
       const selectedDefaultMode =
@@ -645,7 +712,7 @@ export function parseFigmaPayloadToIR(
         throw new Error(`Figma collection "${collection.name}" defines no modes`);
       }
 
-      const defaultRaw = variable.valuesByMode[selectedDefaultMode.modeId];
+      const defaultRaw = readModeValue(variable.valuesByMode, selectedDefaultMode.modeId);
       if (defaultRaw !== undefined) {
         const formatted = formatFigmaVariableValue(
           defaultRaw,
@@ -656,6 +723,7 @@ export function parseFigmaPayloadToIR(
         );
         defaultEntries.push({ rawName: variable.name, value: formatted });
         if (isFigmaFontFamilyVariable(variable)) {
+          fontTokenNames.add(normalizeTokenName(variable.name));
           const resolvedFont =
             resolveStringAliasForMode(defaultRaw, selectedDefaultMode.modeId, selectedDefaultMode.name) ??
             formatted;
@@ -667,7 +735,7 @@ export function parseFigmaPayloadToIR(
 
       for (const mode of collection.modes) {
         if (mode.modeId === selectedDefaultMode.modeId) continue;
-        const modeVal = variable.valuesByMode[mode.modeId];
+        const modeVal = readModeValue(variable.valuesByMode, mode.modeId);
         if (modeVal === undefined) continue;
         const modeSlug = normalizeModeSlug(mode.name);
         const formatted = formatFigmaVariableValue(
@@ -678,6 +746,7 @@ export function parseFigmaPayloadToIR(
           variable.scopes,
         );
         if (isFigmaFontFamilyVariable(variable)) {
+          fontTokenNames.add(normalizeTokenName(variable.name));
           const resolvedFont =
             resolveStringAliasForMode(modeVal, mode.modeId, mode.name) ?? formatted;
           for (const family of extractFamiliesFromFontValue(resolvedFont)) {
@@ -719,14 +788,28 @@ export function parseFigmaPayloadToIR(
     }
 
     // Resolve any remaining font-family aliases against the final emitted root and per-mode maps
-    for (const family of extractFontFamiliesFromTokenMap(normalizedDefault.tokens)) {
-      fontFamilies.add(family);
-    }
-    for (const modeMap of Object.values(modes)) {
-      const mergedTheme = { ...normalizedDefault.tokens, ...modeMap };
-      for (const family of extractFontFamiliesFromTokenMap(mergedTheme)) {
+    // (including FONT_FAMILY-scoped variables with unconventional names)
+    const addThemeFontFamilies = (themeTokens: Readonly<Record<string, string>>) => {
+      for (const family of extractFontFamiliesFromTokenMap(themeTokens)) {
         fontFamilies.add(family);
       }
+      if (fontTokenNames.size > 0) {
+        const scopedMap: Record<string, string> = { ...themeTokens };
+        for (const tokenName of fontTokenNames) {
+          const val = themeTokens[tokenName];
+          if (val !== undefined) {
+            scopedMap[`--font-family-${tokenName.slice(2)}`] = val;
+          }
+        }
+        for (const family of extractFontFamiliesFromTokenMap(scopedMap)) {
+          fontFamilies.add(family);
+        }
+      }
+    };
+
+    addThemeFontFamilies(normalizedDefault.tokens);
+    for (const modeMap of Object.values(modes)) {
+      addThemeFontFamilies({ ...normalizedDefault.tokens, ...modeMap });
     }
 
     return parseDesignSystemIR({
@@ -744,10 +827,11 @@ export function parseFigmaPayloadToIR(
       typeFamilies: [...fontFamilies].sort(),
       components: [],
     });
+    }
   }
 
   // 3. W3C DTCG JSON
-  if (isPlainRecord(payload)) {
+  if (isRecord(payload)) {
     if (options.figmaMode !== undefined) {
       throw new Error(
         `--figma-mode "${options.figmaMode}" is only supported for Figma Variables REST API JSON; W3C DTCG JSON files do not contain Figma collection modes.`,
@@ -766,6 +850,10 @@ export function parseFigmaPayloadToIR(
       throw new Error(`DTCG token normalization failed: ${normalized.errors.join("; ")}`);
     }
     validateNormalizedAliasGraph(normalized.tokens, "DTCG");
+
+    for (const family of extractFontFamiliesFromTokenMap(normalized.tokens)) {
+      fontFamilies.add(family);
+    }
 
     return parseDesignSystemIR({
       schemaVersion: "1",
@@ -806,6 +894,11 @@ export async function loadFigmaDesignSystem(options: FigmaAdapterOptions): Promi
   }
 
   if (options.fileKey !== undefined) {
+    if (!/^[A-Za-z0-9_-]+$/.test(options.fileKey)) {
+      throw new Error(
+        `Invalid --file-key "${options.fileKey}". Expected an alphanumeric Figma file key (letters, digits, hyphens, underscores).`,
+      );
+    }
     const env = options.env ?? process.env;
     const token = env["FIGMA_TOKEN"]?.trim();
     if (!token) {

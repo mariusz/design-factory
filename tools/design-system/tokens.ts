@@ -57,6 +57,12 @@ function extractMarkdownLinkUrls(text: string): string[] {
     if (candidate.length > 0) urls.push(candidate);
     i = cursor + 1;
   }
+
+  // Also inspect Markdown reference-link definitions: `[label]: /path?sig=abc` or `[label]: <...>`
+  for (const match of text.matchAll(/^[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:<([^>\r\n]+)>|([^\s<>]+))/gm)) {
+    const candidate = (match[1] ?? match[2] ?? "").trim();
+    if (candidate.length > 0) urls.push(candidate);
+  }
   return urls;
 }
 
@@ -480,6 +486,51 @@ export function validateModeName(mode: string): boolean {
   return MODE_NAME_PATTERN.test(mode);
 }
 
+function validateBalancedTokenSyntax(value: string): string | null {
+  const stack: string[] = [];
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i] ?? "";
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < value.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 >= value.length) {
+        return "token value has a dangling escape backslash";
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      stack.push(")");
+    } else if (ch === "[") {
+      stack.push("]");
+    } else if (ch === "{") {
+      stack.push("}");
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      if (stack.pop() !== ch) {
+        return `token value has unmatched "${ch}"`;
+      }
+    }
+  }
+
+  if (quote !== null) {
+    return "token value has an unterminated quoted string";
+  }
+  if (stack.length > 0) {
+    return `token value has an unclosed delimiter (expected "${stack[stack.length - 1]}")`;
+  }
+  return null;
+}
+
 export function validateTokenValue(value: string): string | null {
   const trimmed = value.trim();
   if (trimmed.length === 0) {
@@ -490,6 +541,11 @@ export function validateTokenValue(value: string): string | null {
     if (check.pattern.test(trimmed)) {
       return `token value contains disallowed ${check.label}`;
     }
+  }
+
+  const balanceError = validateBalancedTokenSyntax(trimmed);
+  if (balanceError !== null) {
+    return balanceError;
   }
 
   const assetError = validateAssetUrls(trimmed);
@@ -765,10 +821,31 @@ const FONT_FAMILY_TOKEN_PATTERN =
 const NON_FAMILY_FONT_TOKEN_PATTERN =
   /font-(?:size|weight|style|variant|stretch|feature|optical|kerning|synthesis|color|tracking|smoothing)|line-height|letter-spacing/i;
 
+const MAX_FONT_ALIAS_DEPTH = 16;
+const MAX_FONT_RESOLVED_LENGTH = 2048;
+const MAX_FONT_EXPANSION_STEPS = 500;
+
 export function extractFontFamiliesFromTokenMap(
   tokens: Readonly<Record<string, string>>,
 ): string[] {
-  const resolveFontValue = (val: string, visited: ReadonlySet<string> = new Set()): string => {
+  const memo = new Map<string, string>();
+  let expansionSteps = 0;
+
+  const truncateAtCommaBoundary = (text: string): string => {
+    if (text.length <= MAX_FONT_RESOLVED_LENGTH) return text;
+    const sliced = text.slice(0, MAX_FONT_RESOLVED_LENGTH);
+    const lastComma = sliced.lastIndexOf(",");
+    return lastComma >= 0 ? sliced.slice(0, lastComma) : "";
+  };
+
+  const resolveFontValue = (
+    val: string,
+    visited: ReadonlySet<string> = new Set(),
+    remainingDepth = MAX_FONT_ALIAS_DEPTH,
+  ): string => {
+    if (remainingDepth <= 0 || val.length > MAX_FONT_RESOLVED_LENGTH || expansionSteps >= MAX_FONT_EXPANSION_STEPS) {
+      return truncateAtCommaBoundary(val);
+    }
     const calls = scanTopLevelVarCalls(val);
     if (calls.length === 0) return val;
 
@@ -776,24 +853,40 @@ export function extractFontFamiliesFromTokenMap(
     let cursor = 0;
     for (const call of calls) {
       out += val.slice(cursor, call.start);
+      if (out.length > MAX_FONT_RESOLVED_LENGTH || expansionSteps >= MAX_FONT_EXPANSION_STEPS) {
+        return truncateAtCommaBoundary(out);
+      }
       if (visited.has(call.rawName)) {
         out += val.slice(call.start, call.end);
       } else {
-        const target = Object.hasOwn(tokens, call.rawName) ? tokens[call.rawName] : undefined;
-        if (target !== undefined) {
-          const nextVisited = new Set(visited);
-          nextVisited.add(call.rawName);
-          out += resolveFontValue(target, nextVisited);
-        } else if (call.fallback !== undefined) {
-          out += resolveFontValue(call.fallback.trim(), visited);
+        const nextDepth = remainingDepth - 1;
+        const cacheKey = `${call.rawName}@${nextDepth}`;
+        const cached = memo.get(cacheKey);
+        if (cached !== undefined) {
+          out += cached;
         } else {
-          out += val.slice(call.start, call.end);
+          expansionSteps += 1;
+          const target = Object.hasOwn(tokens, call.rawName) ? tokens[call.rawName] : undefined;
+          if (target !== undefined) {
+            const nextVisited = new Set(visited);
+            nextVisited.add(call.rawName);
+            const resolved = resolveFontValue(target, nextVisited, nextDepth);
+            memo.set(cacheKey, resolved);
+            out += resolved;
+          } else if (call.fallback !== undefined) {
+            out += resolveFontValue(call.fallback.trim(), visited, nextDepth);
+          } else {
+            out += val.slice(call.start, call.end);
+          }
         }
+      }
+      if (out.length > MAX_FONT_RESOLVED_LENGTH) {
+        return truncateAtCommaBoundary(out);
       }
       cursor = call.end;
     }
     out += val.slice(cursor);
-    return out;
+    return truncateAtCommaBoundary(out);
   };
 
   const families = new Set<string>();

@@ -182,5 +182,18 @@ describe("design system token utilities", () => {
     expect(
       validateAssetUrls(`![Logo](https://cdn.example.com/Logo(2).png?sig=dummy)`),
     ).toMatch(/sig/);
+
+    // Rejects unbalanced delimiters/quotes and bounds font alias expansion
+    expect(validateTokenValue("calc(1px + 2px")).toMatch(/unclosed delimiter/);
+    expect(validateTokenValue("1px)")).toMatch(/unmatched/);
+    expect(validateTokenValue('"unterminated')).toMatch(/unterminated quoted string/);
+    expect(validateTokenValue("1px \\")).toMatch(/dangling escape/);
+    expect(validateTokenValue("1px \\\\")).toBeNull();
+    const chain: Record<string, string> = { "--f0": "Inter" };
+    for (let i = 1; i <= 12; i += 1) {
+      chain[`--f${i}`] = `var(--f${i - 1}), var(--f${i - 1})`;
+    }
+    chain["--font-body"] = "var(--f12)";
+    expect(extractFontFamiliesFromTokenMap(chain)).toEqual(["Inter"]);
   });
 });

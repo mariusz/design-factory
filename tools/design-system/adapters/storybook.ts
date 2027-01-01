@@ -39,22 +39,38 @@ function isPrivateIpv4(ip: string): boolean {
   if (a === 169 && b === 254) return true; // Link-local / cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+  if (a >= 224) return true; // Multicast (224.0.0.0/4) & reserved (240.0.0.0/4)
   if (a === 127 && ip !== "127.0.0.1") return true;
   return false;
 }
 
-function decodeIpv4MappedIpv6(ipv6: string): string | null {
-  const lower = ipv6.toLowerCase();
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (dotted?.[1] !== undefined) return dotted[1];
-
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hex?.[1] !== undefined && hex[2] !== undefined) {
-    const hi = parseInt(hex[1], 16);
-    const lo = parseInt(hex[2], 16);
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+function expandIpv6Hextets(ipv6: string): number[] | null {
+  const noZone = ipv6.toLowerCase().split("%")[0] ?? "";
+  let normalized = noZone;
+  const ipv4Tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
+  if (ipv4Tail?.[1] !== undefined) {
+    const octets = ipv4Tail[1].split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const [o0 = 0, o1 = 0, o2 = 0, o3 = 0] = octets;
+    const hi = ((o0 << 8) | o1).toString(16);
+    const lo = ((o2 << 8) | o3).toString(16);
+    normalized = `${normalized.slice(0, ipv4Tail.index)}:${hi}:${lo}`;
   }
-  return null;
+
+  const sides = normalized.split("::");
+  if (sides.length > 2) return null;
+  const left = sides[0] ? sides[0].split(":").filter((p) => p.length > 0) : [];
+  const right = sides.length === 2 && sides[1] ? sides[1].split(":").filter((p) => p.length > 0) : [];
+  const missing = 8 - (left.length + right.length);
+  if (sides.length === 1 ? missing !== 0 : missing < 0) return null;
+
+  const full = [...left, ...Array<string>(missing).fill("0"), ...right];
+  if (full.length !== 8) return null;
+  const hextets = full.map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? parseInt(h, 16) : Number.NaN));
+  return hextets.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? hextets : null;
 }
 
 function isPrivateOrReservedHost(hostname: string): boolean {
@@ -66,14 +82,29 @@ function isPrivateOrReservedHost(hostname: string): boolean {
     return isPrivateIpv4(lower);
   }
   if (ipVersion === 6) {
-    if (lower === "::" || lower === "0:0:0:0:0:0:0:0") return true;
-    const mappedV4 = decodeIpv4MappedIpv6(lower);
-    if (mappedV4 !== null) {
-      return mappedV4 === "127.0.0.1" || isPrivateIpv4(mappedV4);
+    const h = expandIpv6Hextets(lower);
+    if (h === null) return true;
+    const [h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0, h6 = 0, h7 = 0] = h;
+    // Allow ::1 through here; loopback policy is enforced separately via allowLocalDev
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && h7 === 1) {
+      return false;
     }
-    const firstHextet = lower.split(":")[0] ?? "";
-    if (/^(?:fc|fd)[0-9a-f]{2}$/.test(firstHextet)) return true; // fc00::/7
-    if (/^fe[89ab][0-9a-f]$/.test(firstHextet)) return true; // fe80::/10
+    // Unspecified (::) and IPv4-compatible (::/96)
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return true;
+    // IPv4-mapped (::ffff:0:0/96)
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+      const v4 = `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
+      return v4 === "127.0.0.1" || isPrivateIpv4(v4);
+    }
+    // RFC 2765 IPv4-translated (::ffff:0:0:0/96), NAT64 (64:ff9b::/96), Discard (100::/64)
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) return true;
+    if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return true;
+    if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
+    // 6to4 (2002::/16), Unique-local (fc00::/7), Link-local (fe80::/10), Multicast (ff00::/8)
+    if (h0 === 0x2002) return true;
+    if ((h0 & 0xfe00) === 0xfc00) return true;
+    if ((h0 & 0xffc0) === 0xfe80) return true;
+    if ((h0 & 0xff00) === 0xff00) return true;
     return false;
   }
 
@@ -125,7 +156,7 @@ function fetchBoundedJsonWithPinnedLookup(
         }
         const first = list[0];
         if (lookupOptions.all) {
-          (callback as (e: NodeJS.ErrnoException | null, a: typeof list) => void)(null, list);
+          callback(null, list);
         } else if (first !== undefined) {
           callback(null, first.address, first.family);
         }
@@ -596,16 +627,18 @@ export async function loadStorybookDesignSystem(
     leafCounts.set(data.leafSlug, (leafCounts.get(data.leafSlug) ?? 0) + 1);
   }
 
+  const nextSuffix = new Map<string, number>();
   const allocateUniqueSlug = (preferred: string): string => {
     if (!claimedSlugs.has(preferred)) {
       claimedSlugs.add(preferred);
       return preferred;
     }
-    let counter = 2;
+    let counter = nextSuffix.get(preferred) ?? 2;
     while (claimedSlugs.has(`${preferred}-${counter}`)) {
       counter += 1;
     }
     const next = `${preferred}-${counter}`;
+    nextSuffix.set(preferred, counter + 1);
     claimedSlugs.add(next);
     return next;
   };

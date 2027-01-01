@@ -14,6 +14,10 @@ import {
 
 const COMPONENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 const HTML_COMMENT_DELIMITER_PATTERN = /<!--|-->/;
 
 const safeMarkdownTextSchema = z

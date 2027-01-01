@@ -173,29 +173,63 @@ function tokenIndex(tokensCss: string) {
 
   const resolved = new Map<string, string>();
 
-  const resolveValue = (name: string, seen: Set<string>): string => {
-    const cached = resolved.get(name);
+  const MAX_RESOLVED_LENGTH = 2048;
+  const MAX_RESOLVE_DEPTH = 16;
+  const MAX_RESOLVE_STEPS = 2000;
+  const memoByDepth = new Map<string, string>();
+  let resolveSteps = 0;
 
+  const resolveValue = (
+    name: string,
+    seen: Set<string>,
+    remainingDepth = MAX_RESOLVE_DEPTH,
+  ): string => {
+    const cacheKey = `${name}@${remainingDepth}`;
+    const cached = memoByDepth.get(cacheKey);
     if (cached !== undefined) return cached;
 
-    if (seen.has(name)) return raw.get(name) ?? "";
+    if (seen.has(name) || remainingDepth <= 0 || resolveSteps >= MAX_RESOLVE_STEPS) {
+      return raw.get(name) ?? "";
+    }
 
-    seen.add(name);
+    resolveSteps += 1;
+    const nextSeen = new Set(seen);
+    nextSeen.add(name);
 
     const value = raw.get(name) ?? "";
 
-    let replaced = value;
+    let replaced = "";
+    let cursor = 0;
 
     for (const match of value.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
       const inner = match[1];
-      const token = match[0];
+      const matchIndex = match.index ?? 0;
 
-      if (inner === undefined || token === undefined) continue;
+      if (inner === undefined) continue;
 
-      replaced = replaced.replace(token, resolveValue(inner, seen));
+      replaced += value.slice(cursor, matchIndex);
+      const expansion = resolveValue(inner, nextSeen, remainingDepth - 1);
+      if (replaced.length + expansion.length > MAX_RESOLVED_LENGTH) {
+        replaced = (replaced + expansion).slice(0, MAX_RESOLVED_LENGTH);
+        cursor = value.length;
+        break;
+      }
+      replaced += expansion;
+      cursor = matchIndex + match[0].length;
     }
 
-    resolved.set(name, replaced);
+    if (cursor < value.length) {
+      replaced += value.slice(cursor);
+    }
+
+    if (replaced.length > MAX_RESOLVED_LENGTH) {
+      replaced = replaced.slice(0, MAX_RESOLVED_LENGTH);
+    }
+
+    memoByDepth.set(cacheKey, replaced);
+    if (remainingDepth === MAX_RESOLVE_DEPTH) {
+      resolved.set(name, replaced);
+    }
 
     return replaced;
   };

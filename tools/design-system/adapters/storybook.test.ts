@@ -241,6 +241,14 @@ describe("Storybook design system adapter", () => {
       const byTitle = new Map(tfSecond.components.map((c) => [c.title, c.slug]));
       expect(byTitle.get("TextField")).toBe("text-field");
       expect(byTitle.get("Text Field")).not.toBe("text-field");
+
+      // Rejects NAT64 / IPv4-translated / 6to4 IPv6 SSRF addresses
+      await expect(
+        loadStorybookDesignSystem({ storybookUrl: "https://[64:ff9b::169.254.169.254]/", root: dir }),
+      ).rejects.toThrow(/private or reserved/);
+      await expect(
+        loadStorybookDesignSystem({ storybookUrl: "https://[2002:a9fe:a9fe::1]/", root: dir }),
+      ).rejects.toThrow(/private or reserved/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
