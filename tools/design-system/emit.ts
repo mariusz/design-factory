@@ -227,11 +227,11 @@ export function mergeSourceManifest(
 ): DesignSystemSource {
   const hasIncomingTokens = Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0;
   const hasIncomingComponents = ir.components.length > 0;
-  const tokenOnlyImport = hasIncomingTokens && !hasIncomingComponents;
+  const preserveExistingComponents = !hasIncomingComponents;
   const componentsOnlyImport = !hasIncomingTokens && hasIncomingComponents;
 
   const nextMode =
-    tokenOnlyImport && existing?.mode === "connected"
+    preserveExistingComponents && existing?.mode === "connected"
       ? "connected"
       : ir.mode;
 
@@ -239,11 +239,11 @@ export function mergeSourceManifest(
     ? existing?.tokens
     : (ir.source.tokens ?? existing?.tokens);
 
-  const nextComponents = tokenOnlyImport
+  const nextComponents = preserveExistingComponents
     ? existing?.components
     : (ir.source.components ?? existing?.components);
 
-  const nextLibrary = tokenOnlyImport
+  const nextLibrary = preserveExistingComponents
     ? existing?.library
     : nextMode === "connected"
       ? (ir.source.library ?? existing?.library)

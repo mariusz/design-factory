@@ -83,14 +83,16 @@ export function extractRootTokenMap(tokensCss: string): Map<string, string> {
     i += 1;
   }
 
-  const target = rootBodies.length > 0 ? rootBodies.join("\n") : clean;
+  const targets = rootBodies.length > 0 ? rootBodies : [clean];
   const raw = new Map<string, string>();
 
-  for (const match of target.matchAll(TOKEN_DEF_GLOBAL)) {
-    const name = match[1];
-    const value = match[2];
-    if (name === undefined || value === undefined) continue;
-    raw.set(name, value.replace(/\s+/g, " ").trim());
+  for (const target of targets) {
+    for (const match of target.matchAll(TOKEN_DEF_GLOBAL)) {
+      const name = match[1];
+      const value = match[2];
+      if (name === undefined || value === undefined) continue;
+      raw.set(name, value.replace(/\s+/g, " ").trim());
+    }
   }
 
   return raw;

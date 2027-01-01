@@ -284,6 +284,10 @@ export function parseFigmaPayloadToIR(
       }
     }
 
+    if (Object.keys(normalizedDefault.tokens).length === 0 && Object.keys(modes).length === 0) {
+      throw new Error("No Figma variables could be extracted from the provided payload");
+    }
+
     return parseDesignSystemIR({
       schemaVersion: "1",
       mode: "imported",

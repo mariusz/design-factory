@@ -59,6 +59,16 @@ describe("Figma design system adapter", () => {
     expect(ir.tokens["--radius-default"]).toBe("8px");
     expect(ir.modes?.dark?.["--color-surface-canvas"]).toBe("#0f1724");
     expect(ir.typeFamilies).toEqual(["Plus Jakarta Sans"]);
+
+    const mockEmpty: typeof fetch = async () =>
+      new Response(JSON.stringify({ meta: { variables: {}, variableCollections: {} } }), { status: 200 });
+    await expect(
+      loadFigmaDesignSystem({
+        fileKey: "empty123",
+        env: { FIGMA_TOKEN: "figd_test" },
+        fetchImpl: mockEmpty,
+      }),
+    ).rejects.toThrow(/No Figma variables could be extracted/);
   });
 
   it("handles live REST API 403 Enterprise gate and missing FIGMA_TOKEN cleanly", async () => {
