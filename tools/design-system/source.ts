@@ -44,7 +44,43 @@ export function sanitizeProvenanceUrl(rawUrl: string): string {
   return parsed.toString().replace(/\/$/, "");
 }
 
+function containsBasicAuthCredential(value: string): boolean {
+  for (const match of value.matchAll(/\bbasic\s+([^\s]+)/gi)) {
+    const token = match[1];
+    if (token === undefined) continue;
+    if (token.includes(":")) return true;
+    if (token.length >= 4 && token.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(token)) {
+      const decoded = Buffer.from(token, "base64").toString("utf8");
+      if (/^[^\0-\x1f\x7f:]+:[^\0-\x1f\x7f]*$/.test(decoded)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, fieldPath: string): void {
+  if (/[\0\r\n]/.test(value)) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must be a single-line string without control characters`,
+    });
+    return;
+  }
+
+  if (
+    /\bauthorization\s*:/i.test(value) ||
+    /\bbearer\s+\S+/i.test(value) ||
+    containsBasicAuthCredential(value) ||
+    /(?:^|[\s;])(?:x-figma-token|api[_-]?key|access[_-]?token|secret|password)\s*[:=]/i.test(value)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must not contain credential or authorization header values`,
+    });
+    return;
+  }
+
   if (isAuthorityUri(value)) {
     if (!isHttpUrl(value)) {
       ctx.addIssue({
@@ -94,17 +130,6 @@ function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, field
     ctx.addIssue({
       code: "custom",
       message: `${fieldPath} must not contain query parameters or fragments`,
-    });
-  }
-
-  if (
-    /\b(?:bearer|basic)\s+\S+/i.test(value) ||
-    /\bauthorization\s*:/i.test(value) ||
-    /(?:^|[\s;])(?:x-figma-token|api[_-]?key|access[_-]?token|secret|password)\s*[:=]/i.test(value)
-  ) {
-    ctx.addIssue({
-      code: "custom",
-      message: `${fieldPath} must not contain credential or authorization header values`,
     });
   }
 }
@@ -163,12 +188,24 @@ const safeRepoPathSchema = z
     validateSafeProvenanceString(value, ctx, "path");
   });
 
+const safeFigmaModeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => validateSafeProvenanceString(value, ctx, "figmaMode"));
+
+const safeUpdatedAtSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => validateSafeProvenanceString(value, ctx, "updatedAt"));
+
 export const sourceProvenanceSchema = z
   .object({
     kind: z.enum(["local", "figma", "storybook", "library"]),
     ref: safeRefSchema.optional(),
-    figmaMode: z.string().trim().min(1).optional(),
-    updatedAt: z.string().trim().min(1).optional(),
+    figmaMode: safeFigmaModeSchema.optional(),
+    updatedAt: safeUpdatedAtSchema.optional(),
   })
   .strict();
 

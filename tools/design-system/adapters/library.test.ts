@@ -299,7 +299,8 @@ describe("Connected library design system adapter", () => {
       const topArrIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/top-arr" });
       expect(topArrIr.components.map((c) => c.exportName)).toEqual(["Button"]);
 
-      // Runtime export without declarations marks discovery incomplete; [null, ...] blocks fallback
+      // Runtime export without declarations marks discovery incomplete;
+      // [null, "./dist/fallback.js"] falls through to the second entry, while { import: null, default: ... } blocks fallback
       const partialPkg = path.join(dir, "node_modules/@acme/partial-types");
       mkdirSync(path.join(partialPkg, "dist"), { recursive: true });
       writeFileSync(
@@ -310,18 +311,21 @@ describe("Connected library design system adapter", () => {
           exports: {
             "./card": "./dist/card.js",
             "./button": "./dist/button.js",
-            "./blocked": [null, "./dist/blocked.js"],
+            "./fallback": [null, "./dist/fallback.js"],
+            "./blocked": { import: null, default: "./dist/blocked.js" },
           },
         }),
       );
       writeFileSync(path.join(partialPkg, "dist/card.d.ts"), "export declare const Card: () => void;\n");
       writeFileSync(path.join(partialPkg, "dist/card.js"), "export const Card = () => {};\n");
       writeFileSync(path.join(partialPkg, "dist/button.js"), "export const Button = () => {};\n");
+      writeFileSync(path.join(partialPkg, "dist/fallback.d.ts"), "export declare const Fallback: () => void;\n");
+      writeFileSync(path.join(partialPkg, "dist/fallback.js"), "export const Fallback = () => {};\n");
       writeFileSync(path.join(partialPkg, "dist/blocked.d.ts"), "export declare const Blocked: () => void;\n");
       writeFileSync(path.join(partialPkg, "dist/blocked.js"), "export const Blocked = () => {};\n");
 
       const partialIr = loadConnectedLibraryDesignSystem({ root: dir, packageName: "@acme/partial-types" });
-      expect(partialIr.components.map((c) => c.exportName)).toEqual(["Card"]);
+      expect(partialIr.components.map((c) => c.exportName)).toEqual(["Card", "Fallback"]);
       expect(partialIr.incompleteComponentDiscovery).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });

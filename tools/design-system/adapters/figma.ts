@@ -429,18 +429,37 @@ const UNITLESS_FLOAT_SCOPES = new Set(["OPACITY", "FONT_WEIGHT"]);
 const UNITLESS_FLOAT_NAME_HINT =
   /(?:^|[-_/ ])(?:opacity|weight|z[-_ ]?index|line[-_ ]?height|scale|ratio|order)(?:$|[-_/ ])/i;
 
+function isUnitlessFloatVariable(variableName: string, scopes?: readonly string[]): boolean {
+  const hasDimensionScope =
+    scopes !== undefined && scopes.some((s) => DIMENSION_FLOAT_SCOPES.has(s));
+  return (
+    !hasDimensionScope &&
+    ((scopes !== undefined && scopes.some((s) => UNITLESS_FLOAT_SCOPES.has(s))) ||
+      UNITLESS_FLOAT_NAME_HINT.test(variableName))
+  );
+}
+
 function formatFigmaVariableValue(
   rawValue: unknown,
   resolvedType: string | undefined,
   idToTokenName: ReadonlyMap<string, string>,
   variableName: string,
   scopes?: readonly string[],
+  resolveNumericAlias?: (aliasId: string) => number | undefined,
 ): string {
   if (isRecord(rawValue)) {
     if (rawValue["type"] === "VARIABLE_ALIAS" && typeof rawValue["id"] === "string") {
       const target = idToTokenName.get(rawValue["id"]);
       if (target === undefined) {
         throw new Error(`Unresolved Figma variable alias target id "${rawValue["id"]}"`);
+      }
+      // When a unitless-scoped variable (e.g. FONT_WEIGHT / OPACITY) aliases an unrestricted numeric
+      // variable that would emit as px, emit the unitless numeric value directly.
+      if (resolvedType === "FLOAT" && isUnitlessFloatVariable(variableName, scopes) && resolveNumericAlias !== undefined) {
+        const numeric = resolveNumericAlias(rawValue["id"]);
+        if (numeric !== undefined) {
+          return String(numeric);
+        }
       }
       return `var(${target})`;
     }
@@ -677,6 +696,34 @@ export function parseFigmaPayloadToIR(
       return undefined;
     };
 
+    const resolveNumericAliasForMode = (
+      aliasId: string,
+      preferredModeId: string,
+      preferredModeName: string,
+      visited = new Set<string>(),
+    ): number | undefined => {
+      if (visited.has(aliasId)) return undefined;
+      visited.add(aliasId);
+      const targetVar = variableById.get(aliasId);
+      if (targetVar === undefined || targetVar.resolvedType !== "FLOAT") return undefined;
+      // Only inline when the target itself would emit px (not already unitless)
+      if (isUnitlessFloatVariable(targetVar.name, targetVar.scopes)) return undefined;
+      const targetCol = variableCollections[targetVar.variableCollectionId];
+      const namedModeId = targetCol?.modes.find(
+        (m) => m.name.toLowerCase() === preferredModeName.toLowerCase(),
+      )?.modeId;
+      const targetVal =
+        readModeValue(targetVar.valuesByMode, preferredModeId) ??
+        (namedModeId !== undefined ? readModeValue(targetVar.valuesByMode, namedModeId) : undefined) ??
+        (targetCol !== undefined ? readModeValue(targetVar.valuesByMode, targetCol.defaultModeId) : undefined) ??
+        Object.values(targetVar.valuesByMode)[0];
+      if (typeof targetVal === "number") return targetVal;
+      if (isRecord(targetVal) && targetVal["type"] === "VARIABLE_ALIAS" && typeof targetVal["id"] === "string") {
+        return resolveNumericAliasForMode(targetVal["id"], preferredModeId, preferredModeName, visited);
+      }
+      return undefined;
+    };
+
     for (const variable of Object.values(variables)) {
       const collection = collectionById.get(variable.variableCollectionId);
       if (collection === undefined) {
@@ -720,6 +767,7 @@ export function parseFigmaPayloadToIR(
           idToTokenName,
           variable.name,
           variable.scopes,
+          (id) => resolveNumericAliasForMode(id, selectedDefaultMode.modeId, selectedDefaultMode.name),
         );
         defaultEntries.push({ rawName: variable.name, value: formatted });
         if (isFigmaFontFamilyVariable(variable)) {
@@ -744,6 +792,7 @@ export function parseFigmaPayloadToIR(
           idToTokenName,
           variable.name,
           variable.scopes,
+          (id) => resolveNumericAliasForMode(id, mode.modeId, mode.name),
         );
         if (isFigmaFontFamilyVariable(variable)) {
           fontTokenNames.add(normalizeTokenName(variable.name));

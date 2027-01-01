@@ -119,5 +119,35 @@ components:
   ref: git+https://user:pass@github.com/org/repo?token=secret
 `),
     ).toThrow(/http:\/\/ or https:\/\//);
+
+    // Allows benign filenames like "Basic Component Tokens.json" while rejecting RFC 7617 Basic auth and URL+header injection
+    const benign = parseDesignSystemSource(`
+schemaVersion: "1"
+mode: imported
+tokens:
+  kind: figma
+  ref: "Basic Component Tokens.json"
+`);
+    expect(benign.tokens?.ref).toBe("Basic Component Tokens.json");
+
+    expect(() =>
+      parseDesignSystemSource(`
+schemaVersion: "1"
+mode: imported
+tokens:
+  kind: figma
+  ref: "Basic YTpi"
+`),
+    ).toThrow(/credential/);
+
+    expect(() =>
+      parseDesignSystemSource(`
+schemaVersion: "1"
+mode: imported
+tokens:
+  kind: figma
+  ref: "https://example.com/tokens\\nAuthorization: Bearer secret"
+`),
+    ).toThrow(/control characters|credential/);
   });
 });

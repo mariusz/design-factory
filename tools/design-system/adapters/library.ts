@@ -96,31 +96,34 @@ function resolveContainedPackageFile(pkgDir: string, relPath: string): string | 
   return realCandidate;
 }
 
-function selectNodeExportTarget(target: unknown, depth = 0): unknown {
-  if (depth > 4 || target === null || target === undefined) return null;
+const APPLICABLE_EXPORT_CONDITIONS = new Set(["import", "node", "default", "require"]);
+
+function selectNodeExportTarget(target: unknown, depth = 0): { readonly selected: unknown; readonly truncated: boolean } {
+  if (depth > 4) return { selected: null, truncated: true };
+  if (target === null || target === undefined) return { selected: null, truncated: false };
   if (typeof target === "string") {
-    return target.startsWith("./") ? target : null;
+    return { selected: target.startsWith("./") ? target : null, truncated: false };
   }
   if (Array.isArray(target)) {
     for (const candidate of target) {
-      // In Node's ESM export resolution, null explicitly blocks fallback
-      if (candidate === null) return null;
-      const selected = selectNodeExportTarget(candidate, depth + 1);
-      if (selected !== null) return selected;
+      // In Node's package exports fallback arrays, null is skipped in favor of subsequent valid entries
+      if (candidate === null) continue;
+      const res = selectNodeExportTarget(candidate, depth + 1);
+      if (res.truncated || res.selected !== null) return res;
     }
-    return null;
+    return { selected: null, truncated: false };
   }
   if (isRecord(target)) {
-    return target;
+    return { selected: target, truncated: false };
   }
-  return null;
+  return { selected: null, truncated: false };
 }
 
 function extractConditionalExportFile(
   pkgDir: string,
   target: unknown,
   predicate: (file: string) => boolean,
-  preferredKeys: readonly string[] = ["style", "import", "default", "require"],
+  preferredKeys: readonly string[] = ["style", "import", "node", "default", "require"],
   depth = 0,
 ): string | undefined {
   if (depth > 4 || target === null || target === undefined) return undefined;
@@ -129,17 +132,15 @@ function extractConditionalExportFile(
     return resolveContainedPackageFile(pkgDir, target);
   }
   if (Array.isArray(target)) {
-    const selected = selectNodeExportTarget(target, depth + 1);
+    const { selected } = selectNodeExportTarget(target, depth + 1);
     if (selected === null) return undefined;
     return extractConditionalExportFile(pkgDir, selected, predicate, preferredKeys, depth + 1);
   }
   if (isRecord(target)) {
-    const orderedKeys = [
-      ...preferredKeys.filter((k) => k in target),
-      ...Object.keys(target).filter((k) => !preferredKeys.includes(k)),
-    ];
-    for (const key of orderedKeys) {
-      const found = extractConditionalExportFile(pkgDir, target[key], predicate, preferredKeys, depth + 1);
+    const allowed = new Set(preferredKeys);
+    for (const [key, value] of Object.entries(target)) {
+      if (!allowed.has(key)) continue;
+      const found = extractConditionalExportFile(pkgDir, value, predicate, preferredKeys, depth + 1);
       if (found !== undefined) return found;
     }
   }
@@ -278,62 +279,88 @@ function collectExportTypes(
   state: { incomplete: boolean },
   rootTarget: unknown = target,
   depth = 0,
-): void {
-  if (depth > 4 || target === null || target === undefined) return;
+): boolean {
+  if (depth > 4) {
+    state.incomplete = true;
+    return false;
+  }
+  if (target === null || target === undefined) return false;
   if (typeof target === "string") {
     const resolved = resolveDtsFromTargetString(pkgDir, target);
-    if (resolved !== undefined && !byFile.has(resolved)) {
-      const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
-      byFile.set(resolved, {
-        filePath: resolved,
-        ...(subpath !== undefined ? { subpath } : {}),
-        ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
-      });
-    } else if (resolved === undefined && isRuntimeFilePath(target)) {
-      if (resolveContainedPackageFile(pkgDir, target) !== undefined) {
-        state.incomplete = true;
-      }
-    }
-    return;
-  }
-  if (Array.isArray(target)) {
-    // Select the first valid Node export target before checking filesystem declarations
-    const selected = selectNodeExportTarget(target, depth + 1);
-    if (selected === null) return;
-    collectExportTypes(pkgDir, selected, subpath, byFile, state, selected, depth + 1);
-    return;
-  }
-  if (isRecord(target)) {
-    // Prefer explicit "types" paired with the selected runtime condition; never mix CJS-only types into ESM
-    if (typeof target["types"] === "string") {
-      const resolved = resolveContainedPackageFile(pkgDir, target["types"]);
-      if (resolved !== undefined && !byFile.has(resolved)) {
-        const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
+    const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
+    if (resolved !== undefined) {
+      if (!byFile.has(resolved)) {
         byFile.set(resolved, {
           filePath: resolved,
           ...(subpath !== undefined ? { subpath } : {}),
           ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
         });
-        return;
+      }
+      if (runtimePkgRelPath === undefined) {
+        state.incomplete = true;
+      }
+      return true;
+    }
+    if (isRuntimeFilePath(target)) {
+      state.incomplete = true;
+      return true;
+    }
+    return false;
+  }
+  if (Array.isArray(target)) {
+    // Select the first valid Node export target before checking filesystem declarations
+    const { selected, truncated } = selectNodeExportTarget(target, depth + 1);
+    if (truncated) {
+      state.incomplete = true;
+      return false;
+    }
+    if (selected === null) return false;
+    return collectExportTypes(pkgDir, selected, subpath, byFile, state, selected, depth + 1);
+  }
+  if (isRecord(target)) {
+    // Prefer explicit "types" paired with the selected runtime condition; never mix CJS-only types into ESM
+    if (typeof target["types"] === "string") {
+      const resolved = resolveContainedPackageFile(pkgDir, target["types"]);
+      if (resolved !== undefined) {
+        const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
+        if (!byFile.has(resolved)) {
+          byFile.set(resolved, {
+            filePath: resolved,
+            ...(subpath !== undefined ? { subpath } : {}),
+            ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
+          });
+        }
+        if (runtimePkgRelPath === undefined) {
+          state.incomplete = true;
+        }
+        return true;
       }
     }
-    const conditionOrder = ["import", "default", "require"];
-    const orderedKeys = [
-      ...conditionOrder.filter((k) => k in target && k !== "types"),
-      ...Object.keys(target).filter((k) => !conditionOrder.includes(k) && k !== "types"),
-    ];
-    for (const key of orderedKeys) {
-      const value = target[key];
-      const beforeSize = byFile.size;
-      const beforeIncomplete = state.incomplete;
-      if (typeof value === "object" && value !== null) {
-        collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
-      } else if (typeof value === "string") {
-        collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
+    // Evaluate applicable Node conditions in declaration order (per Node ESM resolution spec)
+    let sawUnsupportedCondition = false;
+    for (const [key, value] of Object.entries(target)) {
+      if (key === "types") continue;
+      if (!APPLICABLE_EXPORT_CONDITIONS.has(key)) {
+        sawUnsupportedCondition = true;
+        continue;
       }
-      if (byFile.size > beforeSize || state.incomplete !== beforeIncomplete) return;
+      if (value === null) {
+        // An applicable condition explicitly mapped to null blocks fallback to later conditions
+        return true;
+      }
+      let matched = false;
+      if (typeof value === "object" && value !== null) {
+        matched = collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
+      } else if (typeof value === "string") {
+        matched = collectExportTypes(pkgDir, value, subpath, byFile, state, value, depth + 1);
+      }
+      if (matched) return true;
+    }
+    if (sawUnsupportedCondition) {
+      state.incomplete = true;
     }
   }
+  return false;
 }
 
 function discoverTypeEntries(
@@ -836,6 +863,8 @@ function scanDtsFile(
     const resolved = resolveRelativeDts(filePath, specifier, pkgDir);
     if (resolved !== undefined) {
       scanDtsFile(resolved, pkgDir, depth + 1, visited, symbols, state);
+    } else {
+      state.truncated = true;
     }
   }
 }
@@ -952,10 +981,13 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
 
     // Require a resolvable runtime target for every entry (both npm packages and local libraries)
     if (entry.runtimePkgRelPath === undefined) {
-      if (entrySymbols.size > 0 && libraryRepoPath !== undefined) {
-        throw new Error(
-          `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx/.jsx) for exported components.`,
-        );
+      if (entrySymbols.size > 0) {
+        if (libraryRepoPath !== undefined) {
+          throw new Error(
+            `Local library "${libraryRepoPath}" has declaration files but no resolvable runtime entry file (.js/.mjs/.cjs/.ts/.tsx/.jsx) for exported components.`,
+          );
+        }
+        scanState.truncated = true;
       }
       continue;
     }

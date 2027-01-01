@@ -175,28 +175,40 @@ function tokenIndex(tokensCss: string) {
 
   const MAX_RESOLVED_LENGTH = 2048;
   const MAX_RESOLVE_DEPTH = 16;
-  const MAX_RESOLVE_STEPS = 2000;
-  const memoByDepth = new Map<string, string>();
-  let resolveSteps = 0;
+  const MAX_RESOLVE_STEPS_PER_TOKEN = 200;
 
   const resolveValue = (
     name: string,
     seen: Set<string>,
+    memoByDepth: Map<string, string>,
+    budget: { steps: number },
     remainingDepth = MAX_RESOLVE_DEPTH,
   ): string => {
-    const cacheKey = `${name}@${remainingDepth}`;
-    const cached = memoByDepth.get(cacheKey);
-    if (cached !== undefined) return cached;
-
-    if (seen.has(name) || remainingDepth <= 0 || resolveSteps >= MAX_RESOLVE_STEPS) {
-      return raw.get(name) ?? "";
+    const value = raw.get(name) ?? "";
+    // Literal tokens (no var() references) never consume resolution budget
+    if (!value.includes("var(")) {
+      if (remainingDepth === MAX_RESOLVE_DEPTH) {
+        resolved.set(name, value);
+      }
+      return value;
     }
 
-    resolveSteps += 1;
+    const cacheKey = `${name}@${remainingDepth}`;
+    const cached = memoByDepth.get(cacheKey);
+    if (cached !== undefined) {
+      if (remainingDepth === MAX_RESOLVE_DEPTH) {
+        resolved.set(name, cached);
+      }
+      return cached;
+    }
+
+    if (seen.has(name) || remainingDepth <= 0 || budget.steps >= MAX_RESOLVE_STEPS_PER_TOKEN) {
+      return value;
+    }
+
+    budget.steps += 1;
     const nextSeen = new Set(seen);
     nextSeen.add(name);
-
-    const value = raw.get(name) ?? "";
 
     let replaced = "";
     let cursor = 0;
@@ -208,7 +220,7 @@ function tokenIndex(tokensCss: string) {
       if (inner === undefined) continue;
 
       replaced += value.slice(cursor, matchIndex);
-      const expansion = resolveValue(inner, nextSeen, remainingDepth - 1);
+      const expansion = resolveValue(inner, nextSeen, memoByDepth, budget, remainingDepth - 1);
       if (replaced.length + expansion.length > MAX_RESOLVED_LENGTH) {
         replaced = (replaced + expansion).slice(0, MAX_RESOLVED_LENGTH);
         cursor = value.length;
@@ -226,7 +238,9 @@ function tokenIndex(tokensCss: string) {
       replaced = replaced.slice(0, MAX_RESOLVED_LENGTH);
     }
 
-    memoByDepth.set(cacheKey, replaced);
+    if (budget.steps < MAX_RESOLVE_STEPS_PER_TOKEN) {
+      memoByDepth.set(cacheKey, replaced);
+    }
     if (remainingDepth === MAX_RESOLVE_DEPTH) {
       resolved.set(name, replaced);
     }
@@ -234,7 +248,7 @@ function tokenIndex(tokensCss: string) {
     return replaced;
   };
 
-  for (const name of raw.keys()) resolveValue(name, new Set());
+  for (const name of raw.keys()) resolveValue(name, new Set(), new Map(), { steps: 0 });
 
   const byValue = new Map<string, string[]>();
 

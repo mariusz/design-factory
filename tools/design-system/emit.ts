@@ -465,12 +465,29 @@ export function mergeDesignMd(
   };
 }
 
-export function mergeSourceManifest(
+export function isComponentSourceReplacement(
+  existing: DesignSystemSource | null,
+  ir: DesignSystemIR,
+): boolean {
+  if (ir.components.length === 0) return false;
+  return (
+    ir.mode === "connected" ||
+    (existing?.components?.kind !== undefined &&
+      ir.source.components?.kind !== undefined &&
+      (existing.components.kind !== ir.source.components.kind ||
+        (existing.components.ref !== undefined &&
+          ir.source.components.ref !== undefined &&
+          existing.components.ref !== ir.source.components.ref)))
+  );
+}
+
+function mergeSourceManifest(
   existing: DesignSystemSource | null,
   ir: DesignSystemIR,
   options: {
     readonly prunedSlugs?: readonly string[];
     readonly preservedSpecSlugs?: ReadonlySet<string>;
+    readonly deletedFiles?: readonly string[];
     readonly nextImplHashes?: Readonly<Record<string, string>>;
     readonly nextScaffoldHashes?: Readonly<Record<string, string>>;
   } = {},
@@ -478,12 +495,7 @@ export function mergeSourceManifest(
   const hasIncomingTokens = hasActualTokenValues(ir);
   const hasIncomingComponents = ir.components.length > 0;
   const preserveExistingComponents = !hasIncomingComponents;
-  const isSourceReplacement =
-    hasIncomingComponents &&
-    (ir.mode === "connected" ||
-      (existing?.components?.kind !== undefined &&
-        ir.source.components?.kind !== undefined &&
-        existing.components.kind !== ir.source.components.kind));
+  const isSourceReplacement = isComponentSourceReplacement(existing, ir);
 
   const nextMode =
     preserveExistingComponents && existing?.mode === "connected"
@@ -556,9 +568,11 @@ export function mergeSourceManifest(
     nextStorybookSlugs[titleKey] = slug;
   }
 
+  const deletedFileSet = new Set(options.deletedFiles ?? []);
   const filterPrunedPaths = (map: Readonly<Record<string, string>>): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const [relPath, hash] of Object.entries(map)) {
+      if (deletedFileSet.has(relPath)) continue;
       const slugMatch = /^design-system\/components\/([^/]+)\//.exec(relPath);
       if (slugMatch?.[1] !== undefined && prunedSet.has(slugMatch[1])) continue;
       out[relPath] = hash;
@@ -854,11 +868,11 @@ function listExistingComponentSlugs(root: string): string[] {
     .sort();
 }
 
-export function planDesignSystemEmit(
+function planDesignSystemEmitInternal(
   root: string,
   ir: DesignSystemIR,
   options: EmitOptions = {},
-): EmitPlan {
+): { readonly plan: EmitPlan; readonly readSnapshot: Map<string, string | null> } {
   const creates: string[] = [];
   const updates: string[] = [];
   const preserves: string[] = [];
@@ -869,18 +883,29 @@ export function planDesignSystemEmit(
   const writes = new Map<string, string>();
   const deleteFiles: string[] = [];
   const deleteDirs: string[] = [];
+  const readSnapshot = new Map<string, string | null>();
+
+  const readTracked = (relPath: string): string | undefined => {
+    const absPath = assertSafeRelativePath(root, relPath);
+    if (!existsSync(absPath)) {
+      if (!readSnapshot.has(relPath)) readSnapshot.set(relPath, null);
+      return undefined;
+    }
+    const content = readFileSync(absPath, "utf8");
+    if (!readSnapshot.has(relPath)) readSnapshot.set(relPath, sha256Hex(content));
+    return content;
+  };
 
   const recordWrite = (relPath: string, nextContent: string) => {
     if (nextContent.includes("\0")) {
       throw new Error(`Generated content for ${relPath} contains a disallowed NUL byte`);
     }
-    const absPath = assertSafeRelativePath(root, relPath);
-    if (!existsSync(absPath)) {
+    const prev = readTracked(relPath);
+    if (prev === undefined) {
       creates.push(relPath);
       writes.set(relPath, nextContent);
       return;
     }
-    const prev = readFileSync(absPath, "utf8");
     if (prev === nextContent) {
       preserves.push(relPath);
       return;
@@ -907,8 +932,7 @@ export function planDesignSystemEmit(
   const preservedSpecSlugs = new Set<string>();
 
   // 2. tokens.css
-  const tokensPath = path.join(root, "tokens.css");
-  const existingTokens = existsSync(tokensPath) ? readFileSync(tokensPath, "utf8") : "";
+  const existingTokens = readTracked("tokens.css") ?? "";
   const nextTokens = mergeTokensCss(existingTokens, ir);
   const tokensAssetError = validateAssetUrls(nextTokens);
   if (tokensAssetError !== null) {
@@ -921,28 +945,18 @@ export function planDesignSystemEmit(
   recordWrite("tokens.css", nextTokens);
 
   // 3. DESIGN.md
-  const designMdPath = path.join(root, "DESIGN.md");
-  const existingDesignMd = existsSync(designMdPath) ? readFileSync(designMdPath, "utf8") : "# Design system\n";
+  const existingDesignMd = readTracked("DESIGN.md") ?? "# Design system\n";
   const mergedDesign = mergeDesignMd(existingDesignMd, ir);
   conflicts.push(...mergedDesign.conflicts);
   recordWrite("DESIGN.md", mergedDesign.content);
 
-  const clearManagedOnSourceChange =
-    ir.mode === "connected" ||
-    (existingSource?.components?.kind !== undefined &&
-      ir.source.components?.kind !== undefined &&
-      (existingSource.components.kind !== ir.source.components.kind ||
-        (existingSource.components.ref !== undefined &&
-          ir.source.components.ref !== undefined &&
-          existingSource.components.ref !== ir.source.components.ref)));
+  const clearManagedOnSourceChange = isComponentSourceReplacement(existingSource, ir);
 
   // 4. Component bundles
   for (const component of ir.components) {
     const base = `design-system/components/${component.slug}`;
     const specRel = `${base}/spec.yaml`;
-    const existingSpecRaw = existsSync(path.join(root, specRel))
-      ? readFileSync(path.join(root, specRel), "utf8")
-      : undefined;
+    const existingSpecRaw = readTracked(specRel);
     const isUnmodifiedSkeletonSpec =
       existingSpecRaw !== undefined && isUnmodifiedSkeletonFile(specRel, existingSpecRaw);
     const existingSpecOwned =
@@ -1099,6 +1113,7 @@ export function planDesignSystemEmit(
   const nextSource = mergeSourceManifest(existingSource, ir, {
     prunedSlugs,
     preservedSpecSlugs,
+    deletedFiles: deleteFiles,
     nextImplHashes,
     nextScaffoldHashes,
   });
@@ -1114,7 +1129,7 @@ export function planDesignSystemEmit(
   } else {
     if (options.pruneOrphans && ir.incompleteComponentDiscovery) {
       throw new Error(
-        "Refusing --prune-orphans because component discovery reached its recursion depth limit and may be incomplete. Pass --components explicitly or re-run without --prune-orphans.",
+        "Refusing --prune-orphans because component discovery may be incomplete (e.g. recursion limit, wildcard exports, or missing declarations/runtime files). Pass --components explicitly or re-run without --prune-orphans.",
       );
     }
     for (const slug of existingSlugs) {
@@ -1171,18 +1186,29 @@ export function planDesignSystemEmit(
   }
 
   return {
-    mode: nextSource.mode,
-    creates: creates.sort(),
-    updates: updates.sort(),
-    preserves: preserves.sort(),
-    orphans: orphans.sort(),
-    removals: removals.sort(),
-    conflicts,
-    notices,
-    writes,
-    deleteFiles: deleteFiles.sort(),
-    deleteDirs: deleteDirs.sort(),
+    plan: {
+      mode: nextSource.mode,
+      creates: creates.sort(),
+      updates: updates.sort(),
+      preserves: preserves.sort(),
+      orphans: orphans.sort(),
+      removals: removals.sort(),
+      conflicts,
+      notices,
+      writes,
+      deleteFiles: deleteFiles.sort(),
+      deleteDirs: deleteDirs.sort(),
+    },
+    readSnapshot,
   };
+}
+
+export function planDesignSystemEmit(
+  root: string,
+  ir: DesignSystemIR,
+  options: EmitOptions = {},
+): EmitPlan {
+  return planDesignSystemEmitInternal(root, ir, options).plan;
 }
 
 function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
@@ -1237,8 +1263,12 @@ function collectMissingParentDirs(root: string, relPath: string, createdDirs: st
   }
 }
 
-function snapshotTargetHashes(root: string, plan: EmitPlan): Map<string, string | null> {
-  const snapshot = new Map<string, string | null>();
+function snapshotTargetHashes(
+  root: string,
+  plan: EmitPlan,
+  seedSnapshot?: ReadonlyMap<string, string | null>,
+): Map<string, string | null> {
+  const snapshot = new Map<string, string | null>(seedSnapshot);
   const recordFile = (relPath: string) => {
     if (snapshot.has(relPath)) return;
     const abs = assertSafeRelativePath(root, relPath);
@@ -1267,21 +1297,33 @@ function snapshotTargetHashes(root: string, plan: EmitPlan): Map<string, string 
   return snapshot;
 }
 
+function assertTargetMatchesSnapshot(
+  root: string,
+  relPath: string,
+  snapshot: ReadonlyMap<string, string | null>,
+): void {
+  const expectedHash = snapshot.get(relPath);
+  if (expectedHash === undefined) {
+    throw new Error(`Workspace target "${relPath}" was not snapshotted prior to mutation; aborting --apply.`);
+  }
+  const abs = assertSafeRelativePath(root, relPath);
+  const stat = lstatOrNull(abs);
+  const actualHash =
+    stat === null
+      ? null
+      : stat.isFile()
+        ? sha256Hex(readFileSync(abs, "utf8"))
+        : `non-file:${stat.mode}`;
+  if (actualHash !== expectedHash) {
+    throw new Error(
+      `Workspace file "${relPath}" changed concurrently; aborting --apply.`,
+    );
+  }
+}
+
 function assertSnapshotUnchanged(root: string, snapshot: ReadonlyMap<string, string | null>): void {
-  for (const [relPath, expectedHash] of snapshot) {
-    const abs = assertSafeRelativePath(root, relPath);
-    const stat = lstatOrNull(abs);
-    const actualHash =
-      stat === null
-        ? null
-        : stat.isFile()
-          ? sha256Hex(readFileSync(abs, "utf8"))
-          : `non-file:${stat.mode}`;
-    if (actualHash !== expectedHash) {
-      throw new Error(
-        `Workspace file "${relPath}" changed during staged validation; aborting --apply without modifying files.`,
-      );
-    }
+  for (const relPath of snapshot.keys()) {
+    assertTargetMatchesSnapshot(root, relPath, snapshot);
   }
 }
 
@@ -1290,8 +1332,8 @@ export function applyDesignSystemEmit(
   ir: DesignSystemIR,
   options: EmitOptions = {},
 ): EmitApplyResult {
-  const plan = planDesignSystemEmit(root, ir, options);
-  const preValidationSnapshot = snapshotTargetHashes(root, plan);
+  const { plan, readSnapshot } = planDesignSystemEmitInternal(root, ir, options);
+  const preValidationSnapshot = snapshotTargetHashes(root, plan, readSnapshot);
   const stagedRoot = stageWorkspaceForValidation(root, plan);
   const backupRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-backup-"));
   let keepBackupOnRestoreFailure = false;
@@ -1379,6 +1421,7 @@ export function applyDesignSystemEmit(
           assertOwnedBundleDirForPruning(root, relDir, existingSourceForApply);
           const verifiedFiles = backedUpDirFiles.get(relDir) ?? [];
           for (const relEntry of verifiedFiles) {
+            assertTargetMatchesSnapshot(root, relEntry, preValidationSnapshot);
             unlinkSync(assertSafeRelativePath(root, relEntry));
             deletedDirFiles.push(relEntry);
           }
@@ -1388,11 +1431,13 @@ export function applyDesignSystemEmit(
       for (const relFile of plan.deleteFiles) {
         const target = assertSafeRelativePath(root, relFile);
         if (lstatOrNull(target) !== null) {
+          assertTargetMatchesSnapshot(root, relFile, preValidationSnapshot);
           unlinkSync(target);
           deletedFiles.push(relFile);
         }
       }
       for (const [relPath, content] of plan.writes) {
+        assertTargetMatchesSnapshot(root, relPath, preValidationSnapshot);
         const target = assertSafeRelativePath(root, relPath);
         const existingStat = lstatOrNull(target);
         const existed = existingStat !== null;
