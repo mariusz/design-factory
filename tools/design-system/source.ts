@@ -117,7 +117,7 @@ const safeRepoPathSchema = z
     validateSafeProvenanceString(value, ctx, "path");
   });
 
-const sourceProvenanceSchema = z
+export const sourceProvenanceSchema = z
   .object({
     kind: z.enum(["local", "figma", "storybook", "library"]),
     ref: safeRefSchema.optional(),
@@ -144,7 +144,7 @@ const libraryComponentBindingSchema = z
   })
   .strict();
 
-const libraryBindingSchema = z
+export const libraryBindingSchema = z
   .object({
     package: z.string().trim().min(1).optional(),
     version: z.string().trim().min(1).optional(),
