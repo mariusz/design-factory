@@ -13,6 +13,9 @@ import {
 describe("design system token utilities", () => {
   it("parses :root tokens without letting [data-theme] or @media dark overrides clobber them", () => {
     const css = `
+      @charset "utf-8";
+      @layer tokens;
+
       :root {
         --surface: #f4f6f8;
         --foreground: #121619;

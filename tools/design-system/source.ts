@@ -144,9 +144,22 @@ const libraryComponentBindingSchema = z
   })
   .strict();
 
+const safePackageNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (ABSOLUTE_HOST_PATH_PATTERN.test(value) || value.includes("..")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "package must be a valid npm package name, not an absolute or traversal path",
+      });
+    }
+  });
+
 export const libraryBindingSchema = z
   .object({
-    package: z.string().trim().min(1).optional(),
+    package: safePackageNameSchema.optional(),
     version: z.string().trim().min(1).optional(),
     path: safeRepoPathSchema.optional(),
     framework: z.string().trim().min(1).optional(),

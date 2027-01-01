@@ -76,6 +76,8 @@ export function extractRootTokenMap(tokensCss: string): Map<string, string> {
     } else if (ch === "}") {
       depth = Math.max(0, depth - 1);
       if (depth === 0) selectorStart = i + 1;
+    } else if (ch === ";" && depth === 0) {
+      selectorStart = i + 1;
     }
     i += 1;
   }

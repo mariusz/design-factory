@@ -142,7 +142,7 @@ export function mergeDesignMd(
         (hasPureWhite && lower.includes("#ffffff")) ||
         (hasPureBlack && lower.includes("#000000"))
       ) {
-        if (/\b(?:never|no|avoid|reject|forbid)\b/i.test(line)) {
+        if (/\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i.test(line)) {
           conflicts.push(
             `Adjusted DESIGN.md guardrail because imported tokens use ${[
               hasPureBlack ? "#000000" : null,
@@ -237,7 +237,9 @@ export function mergeSourceManifest(
 
   const nextLibrary = tokenOnlyImport
     ? existing?.library
-    : (ir.source.library ?? existing?.library);
+    : nextMode === "connected"
+      ? (ir.source.library ?? existing?.library)
+      : undefined;
 
   return {
     schemaVersion: "1",

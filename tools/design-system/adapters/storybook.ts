@@ -179,11 +179,26 @@ export async function loadStorybookDesignSystem(
     componentRef = cleanBase;
     const fetchFn = options.fetchImpl ?? fetch;
 
-    const indexUrl = `${options.storybookUrl.replace(/\/$/, "")}/index.json`;
-    let response = await fetchFn(indexUrl);
+    const buildManifestUrl = (fileName: "index.json" | "stories.json") => {
+      const parsed = new URL(options.storybookUrl!);
+      parsed.pathname = `${parsed.pathname.replace(/\/+$/, "")}/${fileName}`;
+      parsed.hash = "";
+      return parsed.toString();
+    };
+
+    const fetchManifest = async (fileName: "index.json" | "stories.json") => {
+      try {
+        return await fetchFn(buildManifestUrl(fileName));
+      } catch {
+        throw new Error(
+          `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+        );
+      }
+    };
+
+    let response = await fetchManifest("index.json");
     if (response.status === 404) {
-      const legacyUrl = `${options.storybookUrl.replace(/\/$/, "")}/stories.json`;
-      response = await fetchFn(legacyUrl);
+      response = await fetchManifest("stories.json");
     }
 
     if (!response.ok) {

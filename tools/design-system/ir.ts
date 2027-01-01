@@ -40,6 +40,25 @@ const tokenRefSchema = z
   })
   .strict();
 
+const safeImportSpecifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (/^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/.test(value) || value.includes("..")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "importPath must be a package specifier or safe repo-relative path",
+      });
+    }
+    if (HTML_COMMENT_DELIMITER_PATTERN.test(value)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "importPath must not contain HTML comment delimiters",
+      });
+    }
+  });
+
 const irComponentSchema = z
   .object({
     slug: z.string().regex(COMPONENT_SLUG_PATTERN),
@@ -51,8 +70,8 @@ const irComponentSchema = z
     tokenRefs: z.record(z.string().trim().min(1), tokenRefSchema).optional(),
     html: z.string().trim().min(1).optional(),
     css: z.string().trim().min(1).optional(),
-    importPath: z.string().trim().min(1).optional(),
-    exportName: z.string().trim().min(1).optional(),
+    importPath: safeImportSpecifierSchema.optional(),
+    exportName: safeMarkdownTextSchema.optional(),
   })
   .strict();
 

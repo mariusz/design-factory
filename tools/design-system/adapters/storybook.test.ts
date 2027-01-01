@@ -50,15 +50,20 @@ describe("Storybook design system adapter", () => {
     expect(ir.components[0]?.variants).toEqual(["Danger", "Primary"]);
   });
 
-  it("fetches from a live URL, strips embedded credentials/query params, and warns when no --tokens provided", async () => {
+  it("fetches from a live URL, appends index.json to pathname, strips credentials/query params, and handles network errors", async () => {
     const indexText = readFileSync(path.join(sbFixtureDir, "index.json"), "utf8");
-    const mockOk: typeof fetch = async () => new Response(indexText, { status: 200 });
+    const fetchedUrls: string[] = [];
+    const mockOk: typeof fetch = async (input) => {
+      fetchedUrls.push(String(input));
+      return new Response(indexText, { status: 200 });
+    };
 
     const ir = await loadStorybookDesignSystem({
       storybookUrl: "https://user:pass@storybook.example.com/ui/?token=secret#docs",
       fetchImpl: mockOk,
     });
 
+    expect(fetchedUrls).toEqual(["https://user:pass@storybook.example.com/ui/index.json?token=secret"]);
     expect(ir.source.components?.ref).toBe("https://storybook.example.com/ui");
     expect(ir.tokens).toEqual({});
     expect(ir.warnings?.join("\n")).toMatch(/No --tokens/);
@@ -70,5 +75,15 @@ describe("Storybook design system adapter", () => {
         fetchImpl: mock401,
       }),
     ).rejects.toThrow(/npx storybook index/);
+
+    const mockNetworkError: typeof fetch = async () => {
+      throw new TypeError("fetch failed: ECONNREFUSED https://user:pass@storybook.example.com");
+    };
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://user:pass@storybook.example.com/ui?token=secret",
+        fetchImpl: mockNetworkError,
+      }),
+    ).rejects.toThrow(/^Network error fetching Storybook manifest from https:\/\/storybook\.example\.com\/ui\./);
   });
 });

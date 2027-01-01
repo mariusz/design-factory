@@ -149,6 +149,23 @@ describe("design system staged atomic emitter", () => {
       expect(source?.tokens?.kind).toBe("figma");
       expect(source?.library?.package).toBe("@acme/ui");
       expect(existsSync(path.join(dir, "design-system/components/tag/spec.yaml"))).toBe(true);
+
+      // Switching to a components-bearing imported source clears stale library bindings
+      const storybookSwitch: DesignSystemIR = {
+        schemaVersion: "1",
+        mode: "imported",
+        source: {
+          components: { kind: "storybook", ref: "storybook-static/index.json" },
+        },
+        tokens: {},
+        typeFamilies: [],
+        components: [{ slug: "tag", title: "Tag" }],
+      };
+      const switched = applyDesignSystemEmit(dir, storybookSwitch);
+      expect(switched.applied).toBe(true);
+      const switchedSource = loadDesignSystemSource(dir);
+      expect(switchedSource?.mode).toBe("imported");
+      expect(switchedSource?.library).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
