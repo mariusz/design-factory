@@ -50,7 +50,38 @@ const GENERIC_FONTS = new Set([
   "ui-monospace",
 ]);
 
-function slugifyComponentTitle(title: string): { readonly slug: string; readonly displayTitle: string; readonly category?: string } {
+function sanitizeStoryImportPath(rawPath: string | undefined): string | undefined {
+  if (rawPath === undefined) return undefined;
+  const trimmed = rawPath.trim();
+  if (
+    trimmed.length === 0 ||
+    /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ||
+    /^(?:\/|[a-zA-Z]:[\\/]|\\\\)/.test(trimmed) ||
+    trimmed.includes("..") ||
+    /[\0\r\n]/.test(trimmed) ||
+    /<!--|-->/.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function slugifySegment(value: string): string {
+  const slug = value
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return slug.length > 0 ? slug : "component";
+}
+
+function parseStoryTitle(title: string): {
+  readonly fullKey: string;
+  readonly leafSlug: string;
+  readonly fullSlug: string;
+  readonly displayTitle: string;
+  readonly category?: string;
+} {
   const segments = title
     .split("/")
     .map((part) => part.trim())
@@ -58,15 +89,13 @@ function slugifyComponentTitle(title: string): { readonly slug: string; readonly
 
   const displayTitle = segments[segments.length - 1] ?? title.trim();
   const category = segments.length > 1 ? segments[0]?.toLowerCase() : undefined;
-
-  const slug = displayTitle
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .toLowerCase();
+  const leafSlug = slugifySegment(displayTitle);
+  const fullSlug = slugifySegment(segments.join("-"));
 
   return {
-    slug: slug.length > 0 ? slug : "component",
+    fullKey: segments.map((s) => s.toLowerCase()).join("/"),
+    leafSlug,
+    fullSlug,
     displayTitle,
     ...(category !== undefined ? { category } : {}),
   };
@@ -101,7 +130,7 @@ function loadTokensFromFile(tokensPath: string): {
     };
   }
 
-  const rootMap = extractRootTokenMap(raw);
+  const rootMap = extractRootTokenMap(raw, { includeAnyCase: true });
   const entries = [...rootMap.entries()].map(([rawName, value]) => ({ rawName, value }));
   const normalized = normalizeTokenEntries(entries);
   if (normalized.errors.length > 0) {
@@ -229,9 +258,11 @@ export async function loadStorybookDesignSystem(
   }
 
   const entries = parseManifestEntries(rawManifest);
-  const grouped = new Map<
+  const groupedByFullTitle = new Map<
     string,
     {
+      readonly leafSlug: string;
+      readonly fullSlug: string;
       readonly title: string;
       readonly category?: string;
       readonly variants: Set<string>;
@@ -242,33 +273,45 @@ export async function loadStorybookDesignSystem(
   for (const entry of entries) {
     if (entry.type === "docs" || entry.tags?.includes("docs-only")) continue;
 
-    const { slug, displayTitle, category } = slugifyComponentTitle(entry.title);
-    const existing = grouped.get(slug);
+    const parsed = parseStoryTitle(entry.title);
+    const existing = groupedByFullTitle.get(parsed.fullKey);
     if (existing !== undefined) {
       existing.variants.add(entry.name);
       continue;
     }
 
-    grouped.set(slug, {
-      title: displayTitle,
-      ...(category !== undefined ? { category } : {}),
+    const safeImport = sanitizeStoryImportPath(entry.importPath);
+    groupedByFullTitle.set(parsed.fullKey, {
+      leafSlug: parsed.leafSlug,
+      fullSlug: parsed.fullSlug,
+      title: parsed.displayTitle,
+      ...(parsed.category !== undefined ? { category: parsed.category } : {}),
       variants: new Set([entry.name]),
-      ...(entry.importPath !== undefined ? { importPath: entry.importPath } : {}),
+      ...(safeImport !== undefined ? { importPath: safeImport } : {}),
     });
   }
 
-  const components: IRComponent[] = [...grouped.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([slug, data]) => ({
-      slug,
-      title: data.title,
-      ...(data.category !== undefined ? { category: data.category } : {}),
-      variants: [...data.variants].sort(),
-      description:
-        data.importPath !== undefined
-          ? `Storybook component sourced from \`${data.importPath}\`.`
-          : `Storybook component imported from ${componentRef}.`,
-    }));
+  // Use clean leafSlug when unique, and disambiguate with fullSlug when leaf names collide
+  const leafCounts = new Map<string, number>();
+  for (const data of groupedByFullTitle.values()) {
+    leafCounts.set(data.leafSlug, (leafCounts.get(data.leafSlug) ?? 0) + 1);
+  }
+
+  const components: IRComponent[] = [...groupedByFullTitle.values()]
+    .map((data) => {
+      const slug = (leafCounts.get(data.leafSlug) ?? 0) > 1 ? data.fullSlug : data.leafSlug;
+      return {
+        slug,
+        title: data.title,
+        ...(data.category !== undefined ? { category: data.category } : {}),
+        variants: [...data.variants].sort(),
+        description:
+          data.importPath !== undefined
+            ? `Storybook component sourced from \`${data.importPath}\`.`
+            : `Storybook component imported from ${componentRef}.`,
+      };
+    })
+    .sort((a, b) => a.slug.localeCompare(b.slug));
 
   const warnings: string[] = [];
   let tokens: Record<string, string> = {};

@@ -15,7 +15,10 @@ function copyRepo(prefix: string) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   cpSync(root, dir, {
     recursive: true,
-    filter: (source) => !source.includes(`${path.sep}node_modules`) && !source.includes(`${path.sep}.git`),
+    filter: (source) =>
+      !source.includes(`${path.sep}node_modules`) &&
+      !source.includes(`${path.sep}.git`) &&
+      !source.endsWith(`${path.sep}design-system${path.sep}source.yaml`),
   });
   return dir;
 }
@@ -78,7 +81,9 @@ describe("design system staged atomic emitter", () => {
       expect(plan.removals).toContain("design-system/components/button/component.html");
       expect(plan.removals).toContain("design-system/components/button/component.css");
       expect(plan.orphans.length).toBeGreaterThan(0);
-      expect(plan.conflicts.join("\n")).toMatch(/#ffffff/);
+      // Preserves #000000 rejection when only #ffffff is in the imported palette, and reports Inter override
+      expect(plan.conflicts.join("\n")).toMatch(/#ffffff.*#000000/);
+      expect(plan.conflicts.join("\n")).toMatch(/Inter/);
 
       expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(beforeTokens);
       expect(readFileSync(path.join(dir, "DESIGN.md"), "utf8")).toBe(beforeDesign);

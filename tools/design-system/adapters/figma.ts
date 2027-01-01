@@ -76,6 +76,20 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
     if (typeof record.value === "number" && typeof record.unit === "string") {
       return `${record.value}${record.unit}`;
     }
+    // W3C DTCG 2025.10 Color object: { colorSpace, components: [r, g, b], alpha?, hex? }
+    if (Array.isArray(record.components) && record.components.length >= 3) {
+      const [r, g, b] = record.components;
+      const alpha = typeof record.alpha === "number" ? record.alpha : 1;
+      if (typeof r === "number" && typeof g === "number" && typeof b === "number") {
+        if (alpha < 0.999) {
+          return rgbaToCss({ r, g, b, a: alpha });
+        }
+        if (typeof record.hex === "string") {
+          return record.hex;
+        }
+        return rgbaToCss({ r, g, b, a: alpha });
+      }
+    }
     if (typeof record.hex === "string") {
       return record.hex;
     }
@@ -128,6 +142,7 @@ function isFigmaVariablesPayload(payload: unknown): payload is {
         id?: string;
         name: string;
         resolvedType?: string;
+        scopes?: readonly string[];
         variableCollectionId: string;
         valuesByMode: Record<string, unknown>;
       }
@@ -155,10 +170,15 @@ function isFigmaVariablesPayload(payload: unknown): payload is {
   );
 }
 
+const UNITLESS_FLOAT_SCOPES = new Set(["OPACITY", "FONT_WEIGHT"]);
+const UNITLESS_FLOAT_NAME_HINT = /(?:opacity|weight|z[-_ ]?index|line[-_ ]?height|scale|ratio|order)/i;
+
 function formatFigmaVariableValue(
   rawValue: unknown,
   resolvedType: string | undefined,
   idToTokenName: ReadonlyMap<string, string>,
+  variableName: string,
+  scopes?: readonly string[],
 ): string {
   if (rawValue !== null && typeof rawValue === "object") {
     const obj = rawValue as Record<string, unknown>;
@@ -175,7 +195,13 @@ function formatFigmaVariableValue(
   }
 
   if (typeof rawValue === "number") {
-    return resolvedType === "FLOAT" ? `${rawValue}px` : String(rawValue);
+    if (resolvedType === "FLOAT") {
+      const isUnitless =
+        (scopes !== undefined && scopes.some((s) => UNITLESS_FLOAT_SCOPES.has(s))) ||
+        UNITLESS_FLOAT_NAME_HINT.test(variableName);
+      return isUnitless ? String(rawValue) : `${rawValue}px`;
+    }
+    return String(rawValue);
   }
 
   if (typeof rawValue === "string") {
@@ -220,14 +246,44 @@ export function parseFigmaPayloadToIR(
   if (isFigmaVariablesPayload(payload)) {
     const { variables, variableCollections } = payload.meta;
     const idToTokenName = new Map<string, string>();
+    const seenNormalizedByCollection = new Map<string, { readonly name: string; readonly collectionId: string }>();
+
     for (const [id, variable] of Object.entries(variables)) {
-      idToTokenName.set(variable.id ?? id, normalizeTokenName(variable.name));
+      const normalized = normalizeTokenName(variable.name);
+      const existing = seenNormalizedByCollection.get(normalized);
+      if (existing !== undefined) {
+        throw new Error(
+          `Duplicate Figma variable "${variable.name}" collides with "${existing.name}" (both normalize to ${normalized})`,
+        );
+      }
+      seenNormalizedByCollection.set(normalized, {
+        name: variable.name,
+        collectionId: variable.variableCollectionId,
+      });
+      idToTokenName.set(variable.id ?? id, normalized);
     }
 
     const defaultEntries: RawTokenEntry[] = [];
     const secondaryModeEntries = new Map<string, RawTokenEntry[]>();
     const fontFamilies = new Set<string>();
     const requestedMode = options.figmaMode?.trim().toLowerCase();
+    const availableModes = new Set<string>();
+    let matchedRequestedMode = false;
+
+    for (const collection of Object.values(variableCollections)) {
+      for (const mode of collection.modes) {
+        availableModes.add(mode.name);
+        if (requestedMode !== undefined && mode.name.toLowerCase() === requestedMode) {
+          matchedRequestedMode = true;
+        }
+      }
+    }
+
+    if (requestedMode !== undefined && !matchedRequestedMode) {
+      throw new Error(
+        `Requested --figma-mode "${options.figmaMode}" was not found in Figma collections. Available modes: ${[...availableModes].join(", ") || "none"}`,
+      );
+    }
 
     for (const variable of Object.values(variables)) {
       const collection = variableCollections[variable.variableCollectionId];
@@ -245,7 +301,13 @@ export function parseFigmaPayloadToIR(
 
       const defaultRaw = variable.valuesByMode[selectedDefaultMode.modeId];
       if (defaultRaw !== undefined) {
-        const formatted = formatFigmaVariableValue(defaultRaw, variable.resolvedType, idToTokenName);
+        const formatted = formatFigmaVariableValue(
+          defaultRaw,
+          variable.resolvedType,
+          idToTokenName,
+          variable.name,
+          variable.scopes,
+        );
         defaultEntries.push({ rawName: variable.name, value: formatted });
         if (FONT_KEY_HINT.test(variable.name)) {
           for (const family of extractFamiliesFromFontValue(formatted)) {
@@ -259,7 +321,13 @@ export function parseFigmaPayloadToIR(
         const modeVal = variable.valuesByMode[mode.modeId];
         if (modeVal === undefined) continue;
         const modeSlug = normalizeModeSlug(mode.name);
-        const formatted = formatFigmaVariableValue(modeVal, variable.resolvedType, idToTokenName);
+        const formatted = formatFigmaVariableValue(
+          modeVal,
+          variable.resolvedType,
+          idToTokenName,
+          variable.name,
+          variable.scopes,
+        );
         const bucket = secondaryModeEntries.get(modeSlug) ?? [];
         bucket.push({ rawName: variable.name, value: formatted });
         secondaryModeEntries.set(modeSlug, bucket);

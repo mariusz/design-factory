@@ -12,6 +12,12 @@ const safeMarkdownTextSchema = z
   .trim()
   .min(1)
   .superRefine((value, ctx) => {
+    if (value.includes("\0")) {
+      ctx.addIssue({
+        code: "custom",
+        message: "text must not contain NUL bytes",
+      });
+    }
     if (HTML_COMMENT_DELIMITER_PATTERN.test(value)) {
       ctx.addIssue({
         code: "custom",
@@ -28,6 +34,16 @@ const safeSingleLineMarkdownSchema = safeMarkdownTextSchema.superRefine((value, 
     });
   }
 });
+
+const safeRawTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (value.includes("\0")) {
+      ctx.addIssue({ code: "custom", message: "content must not contain NUL bytes" });
+    }
+  });
 
 const safeTokenValueSchema = z
   .string()
@@ -54,16 +70,20 @@ const safeImportSpecifierSchema = z
   .trim()
   .min(1)
   .superRefine((value, ctx) => {
-    if (/^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/.test(value) || value.includes("..")) {
+    if (
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ||
+      /^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/.test(value) ||
+      value.includes("..")
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "importPath must be a package specifier or safe repo-relative path",
       });
     }
-    if (HTML_COMMENT_DELIMITER_PATTERN.test(value) || /[\r\n]/.test(value)) {
+    if (HTML_COMMENT_DELIMITER_PATTERN.test(value) || /[\0\r\n]/.test(value)) {
       ctx.addIssue({
         code: "custom",
-        message: "importPath must not contain HTML comment delimiters or newlines",
+        message: "importPath must not contain HTML comment delimiters, NUL bytes, or newlines",
       });
     }
   });
@@ -74,11 +94,11 @@ const irComponentSchema = z
     title: safeSingleLineMarkdownSchema,
     description: safeMarkdownTextSchema.optional(),
     category: safeSingleLineMarkdownSchema.optional(),
-    role: z.string().trim().min(1).optional(),
+    role: safeSingleLineMarkdownSchema.optional(),
     variants: z.array(safeSingleLineMarkdownSchema).optional(),
     tokenRefs: z.record(z.string().trim().min(1), tokenRefSchema).optional(),
-    html: z.string().trim().min(1).optional(),
-    css: z.string().trim().min(1).optional(),
+    html: safeRawTextSchema.optional(),
+    css: safeRawTextSchema.optional(),
     importPath: safeImportSpecifierSchema.optional(),
     exportName: safeSingleLineMarkdownSchema.optional(),
   })

@@ -16,7 +16,10 @@ function copyRepo(prefix: string) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   cpSync(root, dir, {
     recursive: true,
-    filter: (source) => !source.includes(`${path.sep}node_modules`) && !source.includes(`${path.sep}.git`),
+    filter: (source) =>
+      !source.includes(`${path.sep}node_modules`) &&
+      !source.includes(`${path.sep}.git`) &&
+      !source.endsWith(`${path.sep}design-system${path.sep}source.yaml`),
   });
   return dir;
 }
@@ -106,9 +109,15 @@ describe("setup-design-system CLI", () => {
     }
   });
 
-  it("exits 2 on invalid CLI usage and 1 on malformed input with zero writes", () => {
+  it("exits 2 on invalid CLI usage or missing required flags and 1 on malformed input with zero writes", () => {
     const badSource = runSetup(["--source", "invalid"]);
     expect(badSource.status).toBe(2);
+
+    const missingFigmaFlag = runSetup(["--source", "figma"]);
+    expect(missingFigmaFlag.status).toBe(2);
+
+    const missingLibraryFlag = runSetup(["--source", "library"]);
+    expect(missingLibraryFlag.status).toBe(2);
 
     const dir = copyRepo("ds-cli-bad-");
     try {

@@ -2,11 +2,14 @@ export const TOKEN_NAME_PATTERN = /^--[a-z][\w-]*$/;
 
 export const MODE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+const ANY_CSS_CUSTOM_PROP_DEF = /(?<![\w-])(--[A-Za-z0-9_-]+)\s*:\s*([^;{}]+?)(?:\s*;|\s*(?=[}]|$))/g;
+
 const TOKEN_DEF_GLOBAL = /(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;{}]+?)(?:\s*;|\s*(?=[}]|$))/g;
 
 const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
 
 const UNSAFE_TOKEN_VALUE_PATTERNS: readonly { readonly pattern: RegExp; readonly label: string }[] = [
+  { pattern: /\0/, label: "NUL byte" },
   { pattern: /[\r\n]/, label: "newline" },
   { pattern: /;/, label: "semicolon" },
   { pattern: /[{}]/, label: "CSS brace" },
@@ -36,13 +39,37 @@ export function extractReferencedCssTokens(css: string): Set<string> {
   );
 }
 
+function stripNestedBlocks(body: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 /**
  * Extracts CSS custom properties scoped to top-level `:root` blocks so
- * secondary theme blocks (`[data-theme="dark"]`, `@media (...)`) do not
- * overwrite default light-mode values. Falls back to flat extraction when
- * no top-level `:root` block is present.
+ * secondary theme blocks (`[data-theme="dark"]`, `@media (...)`) and nested
+ * CSS rules inside `:root` do not overwrite default light-mode values.
+ * When `includeAnyCase` is true, also captures uppercase-leading external CSS
+ * custom properties so callers can normalize them.
  */
-export function extractRootTokenMap(tokensCss: string): Map<string, string> {
+export function extractRootTokenMap(
+  tokensCss: string,
+  options: { readonly includeAnyCase?: boolean } = {},
+): Map<string, string> {
   const clean = stripCssComments(tokensCss);
   const rootBodies: string[] = [];
 
@@ -68,7 +95,7 @@ export function extractRootTokenMap(tokensCss: string): Map<string, string> {
         }
         const blockEnd = i - 1;
         if (isTopLevelRoot && blockEnd >= blockStart) {
-          rootBodies.push(clean.slice(blockStart, blockEnd));
+          rootBodies.push(stripNestedBlocks(clean.slice(blockStart, blockEnd)));
         }
         selectorStart = i;
         continue;
@@ -84,10 +111,11 @@ export function extractRootTokenMap(tokensCss: string): Map<string, string> {
   }
 
   const targets = rootBodies.length > 0 ? rootBodies : [clean];
+  const matcher = options.includeAnyCase ? ANY_CSS_CUSTOM_PROP_DEF : TOKEN_DEF_GLOBAL;
   const raw = new Map<string, string>();
 
   for (const target of targets) {
-    for (const match of target.matchAll(TOKEN_DEF_GLOBAL)) {
+    for (const match of target.matchAll(matcher)) {
       const name = match[1];
       const value = match[2];
       if (name === undefined || value === undefined) continue;
@@ -144,6 +172,7 @@ export function normalizeTokenEntries(
 ): { readonly tokens: Record<string, string>; readonly errors: string[] } {
   const tokens: Record<string, string> = {};
   const origins = new Map<string, string>();
+  const rawToNormalized = new Map<string, string>();
   const errors: string[] = [];
 
   for (const entry of entries) {
@@ -171,7 +200,16 @@ export function normalizeTokenEntries(
     }
 
     origins.set(normalized, entry.rawName);
+    rawToNormalized.set(entry.rawName.trim(), normalized);
     tokens[normalized] = cleanedValue;
+  }
+
+  // Rewrite var(--OriginalName) references when token names were normalized
+  for (const [name, value] of Object.entries(tokens)) {
+    tokens[name] = value.replace(/var\(\s*(--[A-Za-z0-9_-]+)\b/g, (full, ref: string) => {
+      const mapped = rawToNormalized.get(ref);
+      return mapped !== undefined ? `var(${mapped}` : full;
+    });
   }
 
   return { tokens, errors };

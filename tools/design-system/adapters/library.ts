@@ -73,69 +73,92 @@ function resolveContainedPackageFile(pkgDir: string, relPath: string): string | 
   return realCandidate;
 }
 
-function discoverStylesheetEntry(pkgDir: string, pkg: PackageJsonShape): string | undefined {
-  if (typeof pkg.style === "string" && resolveContainedPackageFile(pkgDir, pkg.style) !== undefined) {
-    return pkg.style.replace(/^\.\//, "");
+function discoverStylesheetEntry(
+  pkgDir: string,
+  pkg: PackageJsonShape,
+): { readonly filePath: string; readonly publicSubpath: string } | undefined {
+  if (typeof pkg.style === "string") {
+    const resolved = resolveContainedPackageFile(pkgDir, pkg.style);
+    if (resolved !== undefined) {
+      return { filePath: resolved, publicSubpath: pkg.style.replace(/^\.\//, "") };
+    }
   }
 
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
       if (subpath.endsWith(".css") && typeof target === "string") {
-        if (resolveContainedPackageFile(pkgDir, target) !== undefined) {
-          return target.replace(/^\.\//, "");
+        const resolved = resolveContainedPackageFile(pkgDir, target);
+        if (resolved !== undefined) {
+          return { filePath: resolved, publicSubpath: subpath.replace(/^\.\//, "") };
         }
       }
     }
   }
 
   for (const fallback of ["tokens.css", "dist/tokens.css", "styles.css", "dist/styles.css"]) {
-    if (resolveContainedPackageFile(pkgDir, fallback) !== undefined) return fallback;
+    const resolved = resolveContainedPackageFile(pkgDir, fallback);
+    if (resolved !== undefined) {
+      return { filePath: resolved, publicSubpath: fallback };
+    }
   }
 
   return undefined;
 }
 
-function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): string[] {
-  const entries = new Set<string>();
+type DiscoveredTypeEntry = {
+  readonly filePath: string;
+  readonly subpath?: string;
+};
+
+function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): DiscoveredTypeEntry[] {
+  const byFile = new Map<string, DiscoveredTypeEntry>();
 
   for (const field of [pkg.types, pkg.typings]) {
     if (typeof field === "string") {
       const resolved = resolveContainedPackageFile(pkgDir, field);
-      if (resolved !== undefined) entries.add(resolved);
+      if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
     }
   }
 
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-    for (const target of Object.values(pkg.exports as Record<string, unknown>)) {
+    for (const [exportKey, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
+      const subpath = exportKey === "." ? undefined : exportKey.replace(/^\.\//, "");
       if (typeof target === "string" && target.endsWith(".d.ts")) {
         const resolved = resolveContainedPackageFile(pkgDir, target);
-        if (resolved !== undefined) entries.add(resolved);
+        if (resolved !== undefined) {
+          byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+        }
       } else if (target !== null && typeof target === "object") {
         const typesField = (target as { types?: unknown }).types;
         if (typeof typesField === "string") {
           const resolved = resolveContainedPackageFile(pkgDir, typesField);
-          if (resolved !== undefined) entries.add(resolved);
+          if (resolved !== undefined) {
+            byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+          }
         }
       }
     }
   }
 
-  for (const fallback of ["index.d.ts", "dist/index.d.ts"]) {
-    const resolved = resolveContainedPackageFile(pkgDir, fallback);
-    if (resolved !== undefined) entries.add(resolved);
+  if (byFile.size === 0) {
+    for (const fallback of ["index.d.ts", "dist/index.d.ts"]) {
+      const resolved = resolveContainedPackageFile(pkgDir, fallback);
+      if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
+    }
   }
 
-  return [...entries];
+  return [...byFile.values()];
 }
 
 function resolveRelativeDts(fromFile: string, specifier: string, pkgDir: string): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const base = path.resolve(path.dirname(fromFile), specifier);
+  const strippedJs = base.replace(/\.[cm]?js$/, "");
   const candidates = [
-    base,
+    `${strippedJs}.d.ts`,
     `${base}.d.ts`,
-    `${base.replace(/\.js$/, "")}.d.ts`,
     path.join(base, "index.d.ts"),
+    ...(base.endsWith(".d.ts") ? [base] : []),
   ];
   const realPkg = realpathSync(pkgDir);
   for (const candidate of candidates) {
@@ -289,11 +312,11 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       tokenFilePath = assertContainedPath(options.root, options.tokensPath, "--tokens");
       stylesheetRef = options.tokensPath.replace(/^\.\//, "");
     } else if (discoveredStylesheet !== undefined) {
-      tokenFilePath = path.join(pkgDir, discoveredStylesheet);
+      tokenFilePath = discoveredStylesheet.filePath;
       stylesheetRef =
         libraryPackage !== undefined
-          ? `${libraryPackage}/${discoveredStylesheet}`
-          : `${libraryRepoPath}/${discoveredStylesheet}`;
+          ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
+          : `${libraryRepoPath}/${discoveredStylesheet.publicSubpath}`;
     }
 
     if (tokenFilePath !== undefined) {
@@ -304,7 +327,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         modes = parsed.modes;
         typeFamilies = parsed.typeFamilies;
       } else {
-        const rootMap = extractRootTokenMap(raw);
+        const rootMap = extractRootTokenMap(raw, { includeAnyCase: true });
         const normalized = normalizeTokenEntries(
           [...rootMap.entries()].map(([rawName, value]) => ({ rawName, value })),
         );
@@ -318,24 +341,31 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   } else if (discoveredStylesheet !== undefined) {
     stylesheetRef =
       libraryPackage !== undefined
-        ? `${libraryPackage}/${discoveredStylesheet}`
-        : `${libraryRepoPath}/${discoveredStylesheet}`;
+        ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
+        : `${libraryRepoPath}/${discoveredStylesheet.publicSubpath}`;
   }
 
-  const componentSymbols = new Set<string>();
+  const componentImports = new Map<string, string>();
   if (options.components !== undefined && options.components.length > 0) {
     for (const symbol of options.components) {
       const trimmed = symbol.trim();
-      if (trimmed.length > 0) componentSymbols.add(trimmed);
+      if (trimmed.length > 0) componentImports.set(trimmed, importSpecifier);
     }
   } else {
-    const visited = new Set<string>();
-    for (const dtsPath of discoverTypeEntries(pkgDir, pkg)) {
-      scanDtsFile(dtsPath, pkgDir, 0, visited, componentSymbols);
+    for (const entry of discoverTypeEntries(pkgDir, pkg)) {
+      const entrySymbols = new Set<string>();
+      scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols);
+      const entryImportPath =
+        entry.subpath !== undefined ? `${importSpecifier}/${entry.subpath}` : importSpecifier;
+      for (const symbol of entrySymbols) {
+        if (!componentImports.has(symbol)) {
+          componentImports.set(symbol, entryImportPath);
+        }
+      }
     }
   }
 
-  if (componentSymbols.size === 0) {
+  if (componentImports.size === 0) {
     throw new Error(
       `No component exports could be discovered in "${libraryPackage ?? libraryRepoPath}". Pass --components Button,Card,... explicitly to declare the connected components.`,
     );
@@ -344,16 +374,18 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   const libraryComponents: Record<string, { importPath: string; exportName: string }> = {};
   const components: IRComponent[] = [];
 
-  for (const symbol of [...componentSymbols].sort()) {
+  for (const [symbol, resolvedImport] of [...componentImports.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
     const slug = symbolToSlug(symbol);
     libraryComponents[slug] = {
-      importPath: importSpecifier,
+      importPath: resolvedImport,
       exportName: symbol,
     };
     components.push({
       slug,
       title: symbolToTitle(symbol),
-      importPath: importSpecifier,
+      importPath: resolvedImport,
       exportName: symbol,
     });
   }

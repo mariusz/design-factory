@@ -19,7 +19,7 @@ describe("design pick records", () => {
     expect(validateDesignPickFile(examplePath, { root, tokensCss })).toEqual([]);
   });
 
-  it.runIf(localSkeleton)("accepts every committed pick record", () => {
+  it("accepts every committed pick record", () => {
     expect(validateDesignPickRecords(root, tokensCss)).toEqual([]);
   });
 

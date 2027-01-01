@@ -341,14 +341,19 @@ export function validateDesignSystemComponents(
               }
             }
             for (const check of entry.checks ?? []) {
-              if (
-                check.to !== undefined &&
-                !existsSync(path.join(root, check.to)) &&
-                !existsSync(path.join(checkRoot, check.to))
-              ) {
-                findings.push(
-                  `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,
-                );
+              if (check.to !== undefined) {
+                const isStagedTarget =
+                  check.to === "tokens.css" ||
+                  check.to === "DESIGN.md" ||
+                  check.to.startsWith("design-system/");
+                const existsInTarget = isStagedTarget
+                  ? existsSync(path.join(root, check.to))
+                  : existsSync(path.join(root, check.to)) || existsSync(path.join(checkRoot, check.to));
+                if (!existsInTarget) {
+                  findings.push(
+                    `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,
+                  );
+                }
               }
             }
           }
@@ -377,10 +382,11 @@ export function validateDesignSystemComponents(
       }
     }
 
-    if (html !== undefined && html.trim().length > 0) {
+    if ((html !== undefined && html.trim().length > 0) || (css !== undefined && css.trim().length > 0)) {
       const styleBlock = css !== undefined ? `<style>${css}</style>` : "";
+      const bodyMarkup = html ?? "";
       const lintFindings = frameLintFindings({
-        html: `<!doctype html><html lang="en"><head>${styleBlock}</head><body>${html}</body></html>`,
+        html: `<!doctype html><html lang="en"><head>${styleBlock}</head><body>${bodyMarkup}</body></html>`,
         inspect: syntheticInspect,
         sources: lintSources,
       });

@@ -239,11 +239,22 @@ function finding(rule: string, source: string, message: string) {
   return { rule, source, message } satisfies FrameLintFinding;
 }
 
+function guardrailSectionsText(designMd: string) {
+  const sections: string[] = [];
+  for (const heading of ["## Guardrails", "## Rejected looks"]) {
+    const part = designMd.split(heading)[1];
+    if (part !== undefined) {
+      sections.push(part.split(/\n##\s+/)[0] ?? part);
+    }
+  }
+  return sections.length > 0 ? sections.join("\n") : designMd;
+}
+
 function designRejectsHex(designMd: string, hex: string) {
   const needle = hex.toLowerCase();
   const negative = /\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i;
 
-  for (const line of designMd.split("\n")) {
+  for (const line of guardrailSectionsText(designMd).split("\n")) {
     if (line.toLowerCase().includes(needle) && negative.test(line)) {
       return true;
     }

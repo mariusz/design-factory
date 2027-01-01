@@ -69,6 +69,10 @@ describe("Figma design system adapter", () => {
         fetchImpl: mockEmpty,
       }),
     ).rejects.toThrow(/No Figma variables could be extracted/);
+
+    await expect(
+      loadFigmaDesignSystem({ inputPath: variablesFixture, figmaMode: "NonExistent", root }),
+    ).rejects.toThrow(/was not found in Figma collections/);
   });
 
   it("handles live REST API 403 Enterprise gate and missing FIGMA_TOKEN cleanly", async () => {

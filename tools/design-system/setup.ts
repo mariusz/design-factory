@@ -135,6 +135,22 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
+  if (source === "figma" && values.input === undefined && values["file-key"] === undefined) {
+    console.error("Figma source requires either --input <file.json> or --file-key <figmaFileKey>.");
+    console.error(usage());
+    process.exit(2);
+  }
+  if (source === "storybook" && values["storybook-dir"] === undefined && values["storybook-url"] === undefined) {
+    console.error("Storybook source requires either --storybook-dir <dir> or --storybook-url <url>.");
+    console.error(usage());
+    process.exit(2);
+  }
+  if (source === "library" && values.package === undefined && values["library-path"] === undefined) {
+    console.error("Library source requires either --package <name> or --library-path <repo-relative-dir>.");
+    console.error(usage());
+    process.exit(2);
+  }
+
   const targetRoot = values.root !== undefined ? path.resolve(values.root) : ROOT;
   const shouldApply = values.apply === true && values["dry-run"] !== true;
   const pruneOrphans = values["prune-orphans"] === true;

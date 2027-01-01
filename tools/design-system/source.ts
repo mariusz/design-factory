@@ -152,14 +152,31 @@ const libraryComponentBindingSchema = z
       .trim()
       .min(1)
       .superRefine((value, ctx) => {
-        if (ABSOLUTE_HOST_PATH_PATTERN.test(value) || value.includes("..")) {
+        if (
+          isAuthorityUri(value) ||
+          ABSOLUTE_HOST_PATH_PATTERN.test(value) ||
+          value.includes("..") ||
+          /[\0\r\n]/.test(value) ||
+          /<!--|-->/.test(value)
+        ) {
           ctx.addIssue({
             code: "custom",
             message: "importPath must be a package specifier or safe repo-relative path",
           });
         }
       }),
-    exportName: z.string().trim().min(1),
+    exportName: z
+      .string()
+      .trim()
+      .min(1)
+      .superRefine((value, ctx) => {
+        if (/[\0\r\n]/.test(value) || /<!--|-->/.test(value)) {
+          ctx.addIssue({
+            code: "custom",
+            message: "exportName must be a single-line identifier without HTML comment delimiters",
+          });
+        }
+      }),
   })
   .strict();
 
@@ -168,7 +185,13 @@ const safePackageNameSchema = z
   .trim()
   .min(1)
   .superRefine((value, ctx) => {
-    if (ABSOLUTE_HOST_PATH_PATTERN.test(value) || value.includes("..")) {
+    if (
+      isAuthorityUri(value) ||
+      ABSOLUTE_HOST_PATH_PATTERN.test(value) ||
+      value.includes("..") ||
+      /[\0\r\n]/.test(value) ||
+      /<!--|-->/.test(value)
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "package must be a valid npm package name, not an absolute or traversal path",

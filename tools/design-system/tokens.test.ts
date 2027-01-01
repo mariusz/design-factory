@@ -73,13 +73,21 @@ describe("design system token utilities", () => {
     expect(errors.join("\n")).toMatch(/CSS comment delimiter/);
   });
 
-  it("parses minified :root CSS across multiple blocks without trailing semicolons and rejects newlines in values", () => {
-    const minified = `:root{--a:#fff}:root{--b:#123456}[data-theme="dark"]{--b:#000}`;
-    const rootMap = extractRootTokenMap(minified);
-    expect(rootMap.get("--a")).toBe("#fff");
+  it("parses minified :root CSS across multiple blocks without trailing semicolons, ignores nested rules, rewrites var() refs, and rejects newlines/NUL", () => {
+    const minified = `:root{--ColorPrimary:#fff;--ColorAlias:var(--ColorPrimary);&.dark{--ColorPrimary:#000}}:root{--b:#123456}[data-theme="dark"]{--b:#000}`;
+    const rootMap = extractRootTokenMap(minified, { includeAnyCase: true });
+    expect(rootMap.get("--ColorPrimary")).toBe("#fff");
     expect(rootMap.get("--b")).toBe("#123456");
 
+    const normalized = normalizeTokenEntries(
+      [...rootMap.entries()].map(([rawName, value]) => ({ rawName, value })),
+    );
+    expect(normalized.errors).toEqual([]);
+    expect(normalized.tokens["--color-primary"]).toBe("#fff");
+    expect(normalized.tokens["--color-alias"]).toBe("var(--color-primary)");
+
     expect(validateTokenValue("#fff\n--spoofed: #000")).toMatch(/newline/);
+    expect(validateTokenValue("#fff\0hidden")).toMatch(/NUL byte/);
   });
 
   it("validates mode names as lowercase kebab-case slugs", () => {

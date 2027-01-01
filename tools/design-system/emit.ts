@@ -1,6 +1,7 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 
 import { lintRepo, loadPrivatePatterns } from "../lint.ts";
 import { validateDesignSystemComponents } from "./components.ts";
@@ -69,7 +70,34 @@ function assertSafeRelativePath(root: string, relativePath: string): string {
   if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)) {
     throw new Error(`Path escapes workspace root: ${relativePath}`);
   }
+
+  // Reject any symlinked ancestor or target inside the workspace
+  const segments = relativePath.split("/").filter((s) => s.length > 0);
+  let cursor = resolvedRoot;
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    if (existsSync(cursor) && lstatSync(cursor).isSymbolicLink()) {
+      throw new Error(`Refusing to traverse or write through symlink: ${relativePath}`);
+    }
+  }
+
   return resolvedTarget;
+}
+
+function assertNoSymlinksInTree(dirPath: string): void {
+  if (!existsSync(dirPath)) return;
+  if (lstatSync(dirPath).isSymbolicLink()) {
+    throw new Error(`Refusing to stage symlinked path: ${dirPath}`);
+  }
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isSymbolicLink()) {
+      throw new Error(`Refusing to stage symlinked path: ${full}`);
+    }
+    if (entry.isDirectory()) {
+      assertNoSymlinksInTree(full);
+    }
+  }
 }
 
 function replaceManagedRegion(
@@ -143,28 +171,58 @@ export function mergeDesignMd(
   const hasPureBlack = paletteContainsHex(ir, "#000000");
 
   if (hasPureWhite || hasPureBlack) {
-    const lines = next.split("\n");
-    const updatedLines = lines.map((line) => {
-      const lower = line.toLowerCase();
-      if (
-        (hasPureWhite && lower.includes("#ffffff")) ||
-        (hasPureBlack && lower.includes("#000000"))
-      ) {
-        if (/\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i.test(line)) {
-          conflicts.push(
-            `Adjusted DESIGN.md guardrail because imported tokens use ${[
-              hasPureBlack ? "#000000" : null,
-              hasPureWhite ? "#ffffff" : null,
-            ]
-              .filter(Boolean)
-              .join(" and ")}`,
-          );
-          return "- Paint grounds and surfaces using semantic tokens from `tokens.css` rather than raw hex literals.";
-        }
-      }
-      return line;
-    });
-    next = updatedLines.join("\n");
+    const guardrailsHeading = /^## Guardrails\s*$/m.exec(next);
+    if (guardrailsHeading !== null) {
+      const gStart = guardrailsHeading.index + guardrailsHeading[0].length;
+      const gRest = next.slice(gStart);
+      const gNext = /\n##\s+/.exec(gRest);
+      const gEnd = gNext === null ? next.length : gStart + gNext.index;
+      const gBody = next.slice(gStart, gEnd);
+
+      const updatedBody = gBody
+        .split("\n")
+        .map((line) => {
+          const lower = line.toLowerCase();
+          const negative = /\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i;
+          if (!negative.test(line)) return line;
+
+          const mentionsBlack = lower.includes("#000000");
+          const mentionsWhite = lower.includes("#ffffff");
+
+          if ((hasPureWhite && mentionsWhite) || (hasPureBlack && mentionsBlack)) {
+            if (mentionsBlack && mentionsWhite && !(hasPureBlack && hasPureWhite)) {
+              const kept = hasPureWhite ? "#000000" : "#ffffff";
+              const allowed = hasPureWhite ? "#ffffff" : "#000000";
+              conflicts.push(
+                `Adjusted DESIGN.md guardrail to allow ${allowed} (present in imported tokens) while keeping ${kept} rejected`,
+              );
+              return `- Never use pure \`${kept}\`. Paint grounds with semantic tokens from \`tokens.css\`.`;
+            }
+
+            conflicts.push(
+              `Adjusted DESIGN.md guardrail because imported tokens use ${[
+                hasPureBlack ? "#000000" : null,
+                hasPureWhite ? "#ffffff" : null,
+              ]
+                .filter(Boolean)
+                .join(" and ")}`,
+            );
+            return "- Paint grounds and surfaces using semantic tokens from `tokens.css` rather than raw hex literals.";
+          }
+          return line;
+        })
+        .join("\n");
+
+      next = `${next.slice(0, gStart)}${updatedBody}${next.slice(gEnd)}`;
+    }
+  }
+
+  for (const family of ir.typeFamilies) {
+    if (family.toLowerCase() === "inter") {
+      conflicts.push(
+        "Imported type family \"Inter\" matches a default unslop-ui needle; DESIGN.md Allowed type families takes precedence in frame-lint.",
+      );
+    }
   }
 
   if (ir.typeFamilies.length === 0) {
@@ -258,7 +316,50 @@ export function mergeSourceManifest(
   };
 }
 
-function buildComponentSpec(component: IRComponent): Record<string, unknown> {
+function buildComponentSpec(
+  component: IRComponent,
+  existingRawYaml?: string,
+): Record<string, unknown> {
+  if (existingRawYaml !== undefined) {
+    try {
+      const parsed = parse(existingRawYaml);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const merged = structuredClone(parsed) as Record<string, unknown>;
+        merged.title = component.title;
+
+        if (component.tokenRefs !== undefined && Object.keys(component.tokenRefs).length > 0) {
+          const def = (merged.default ?? {}) as Record<string, unknown>;
+          const elements = (def.elements ?? {}) as Record<string, unknown>;
+          const rootEl = (elements.root ?? {}) as Record<string, unknown>;
+          const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
+          for (const [propName, ref] of Object.entries(component.tokenRefs)) {
+            styles[propName] = { $token: ref.token, $type: ref.type };
+          }
+          rootEl.styles = styles;
+          elements.root = rootEl;
+          def.elements = elements;
+          merged.default = def;
+        }
+
+        if (component.variants !== undefined && component.variants.length > 0) {
+          const props = (merged.props ?? {}) as Record<string, unknown>;
+          if (props.variant === undefined || typeof props.variant === "object") {
+            props.variant = {
+              type: "string",
+              default: component.variants[0],
+              enum: [...new Set(component.variants)],
+            };
+          }
+          merged.props = props;
+        }
+
+        return merged;
+      }
+    } catch {
+      // Fall through to fresh scaffold if existing YAML is unparseable
+    }
+  }
+
   const styles: Record<string, unknown> = {
     layoutMode: "HORIZONTAL",
   };
@@ -366,8 +467,23 @@ function mergeDesignSystemReadme(
         `| ${escapeMarkdownCell(row.title)} | [\`components/${row.slug}/\`](components/${row.slug}/description.md) | ${escapeMarkdownCell(row.category)} |`,
     ),
   ];
+  const managedTable = tableLines.join("\n");
 
-  return replaceManagedRegion(existingReadme, tableLines.join("\n"), MD_START, MD_END);
+  if (existingReadme.includes(MD_START) && existingReadme.includes(MD_END)) {
+    return replaceManagedRegion(existingReadme, managedTable, MD_START, MD_END);
+  }
+
+  // Replace the original skeleton table under "## Base component bundles" if present
+  const tableMatch = /\| Component \| Folder \| Category \|\n\| --- \| --- \| --- \|\n(?:\|[^\n]+\n?)*/.exec(
+    existingReadme,
+  );
+  if (tableMatch !== null) {
+    const before = existingReadme.slice(0, tableMatch.index);
+    const after = existingReadme.slice(tableMatch.index + tableMatch[0].length);
+    return `${before}${MD_START}\n${managedTable}\n${MD_END}\n${after.replace(/^\n/, "")}`;
+  }
+
+  return replaceManagedRegion(existingReadme, managedTable, MD_START, MD_END);
 }
 
 function listExistingComponentSlugs(root: string): string[] {
@@ -397,6 +513,9 @@ export function planDesignSystemEmit(
   const deleteDirs: string[] = [];
 
   const recordWrite = (relPath: string, nextContent: string) => {
+    if (nextContent.includes("\0")) {
+      throw new Error(`Generated content for ${relPath} contains a disallowed NUL byte`);
+    }
     const absPath = assertSafeRelativePath(root, relPath);
     if (!existsSync(absPath)) {
       creates.push(relPath);
@@ -436,7 +555,11 @@ export function planDesignSystemEmit(
 
   for (const component of ir.components) {
     const base = `design-system/components/${component.slug}`;
-    recordWrite(`${base}/spec.yaml`, stringify(buildComponentSpec(component)));
+    const specRel = `${base}/spec.yaml`;
+    const existingSpecRaw = existsSync(path.join(root, specRel))
+      ? readFileSync(path.join(root, specRel), "utf8")
+      : undefined;
+    recordWrite(specRel, stringify(buildComponentSpec(component, existingSpecRaw)));
 
     const guidelinesRel = `${base}/guidelines.yaml`;
     if (existsSync(path.join(root, guidelinesRel))) {
@@ -490,16 +613,40 @@ export function planDesignSystemEmit(
     }
   }
 
-  // 6. design-system/README.md managed component index
+  // 6. design-system/README.md managed component index (covers all surviving components)
   if (ir.components.length > 0) {
     const readmePath = path.join(root, "design-system/README.md");
     const existingReadme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : "# Design system\n";
-    const rows = ir.components.map((c) => ({
-      slug: c.slug,
-      title: c.title,
-      category: c.category ?? (ir.mode === "connected" ? "connected" : "imported"),
-    }));
-    recordWrite("design-system/README.md", mergeDesignSystemReadme(existingReadme, rows));
+    const rowMap = new Map<string, { readonly slug: string; readonly title: string; readonly category: string }>();
+
+    for (const c of ir.components) {
+      rowMap.set(c.slug, {
+        slug: c.slug,
+        title: c.title,
+        category: c.category ?? (ir.mode === "connected" ? "connected" : "imported"),
+      });
+    }
+
+    if (!options.pruneOrphans) {
+      for (const slug of existingSlugs) {
+        if (rowMap.has(slug)) continue;
+        const specPath = path.join(root, "design-system/components", slug, "spec.yaml");
+        let title = slug;
+        if (existsSync(specPath)) {
+          try {
+            const parsed = parse(readFileSync(specPath, "utf8")) as { title?: unknown };
+            if (typeof parsed?.title === "string" && parsed.title.trim().length > 0) {
+              title = parsed.title.trim();
+            }
+          } catch {
+            // Keep slug fallback
+          }
+        }
+        rowMap.set(slug, { slug, title, category: "retained" });
+      }
+    }
+
+    recordWrite("design-system/README.md", mergeDesignSystemReadme(existingReadme, [...rowMap.values()]));
   }
 
   return {
@@ -520,16 +667,17 @@ function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
   const stagedRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-stage-"));
 
   for (const rel of ["tokens.css", "DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
-    const src = path.join(root, rel);
+    const src = assertSafeRelativePath(root, rel);
     if (!existsSync(src)) continue;
     const dst = path.join(stagedRoot, rel);
     mkdirSync(path.dirname(dst), { recursive: true });
-    cpSync(src, dst);
+    cpSync(src, dst, { dereference: false });
   }
 
   const dsDir = path.join(root, "design-system");
   if (existsSync(dsDir)) {
-    cpSync(dsDir, path.join(stagedRoot, "design-system"), { recursive: true });
+    assertNoSymlinksInTree(dsDir);
+    cpSync(dsDir, path.join(stagedRoot, "design-system"), { recursive: true, dereference: false });
   }
 
   for (const relDir of plan.deleteDirs) {
@@ -539,6 +687,9 @@ function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
     rmSync(assertSafeRelativePath(stagedRoot, relFile), { force: true });
   }
   for (const [relPath, content] of plan.writes) {
+    if (content.includes("\0")) {
+      throw new Error(`Refusing to stage file containing NUL byte: ${relPath}`);
+    }
     const target = assertSafeRelativePath(stagedRoot, relPath);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
@@ -554,6 +705,7 @@ export function applyDesignSystemEmit(
 ): EmitApplyResult {
   const plan = planDesignSystemEmit(root, ir, options);
   const stagedRoot = stageWorkspaceForValidation(root, plan);
+  const backupRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-backup-"));
 
   try {
     const componentFindings = validateDesignSystemComponents(stagedRoot, { repoRoot: root });
@@ -567,20 +719,66 @@ export function applyDesignSystemEmit(
       return { applied: false, plan, findings };
     }
 
+    // Back up every target scheduled for deletion or overwrite so any mid-commit I/O error rolls back cleanly
+    const backedUpDirs: string[] = [];
+    const backedUpFiles: string[] = [];
+    const createdFiles: string[] = [];
+
     for (const relDir of plan.deleteDirs) {
-      rmSync(assertSafeRelativePath(root, relDir), { recursive: true, force: true });
+      const target = assertSafeRelativePath(root, relDir);
+      if (existsSync(target)) {
+        const backup = path.join(backupRoot, relDir);
+        mkdirSync(path.dirname(backup), { recursive: true });
+        cpSync(target, backup, { recursive: true, dereference: false });
+        backedUpDirs.push(relDir);
+      }
     }
-    for (const relFile of plan.deleteFiles) {
-      rmSync(assertSafeRelativePath(root, relFile), { force: true });
+
+    for (const relFile of [...plan.deleteFiles, ...plan.writes.keys()]) {
+      const target = assertSafeRelativePath(root, relFile);
+      if (existsSync(target) && !backedUpFiles.includes(relFile)) {
+        const backup = path.join(backupRoot, relFile);
+        mkdirSync(path.dirname(backup), { recursive: true });
+        cpSync(target, backup, { dereference: false });
+        backedUpFiles.push(relFile);
+      }
     }
-    for (const [relPath, content] of plan.writes) {
-      const target = assertSafeRelativePath(root, relPath);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, content, "utf8");
+
+    try {
+      for (const relDir of plan.deleteDirs) {
+        rmSync(assertSafeRelativePath(root, relDir), { recursive: true, force: true });
+      }
+      for (const relFile of plan.deleteFiles) {
+        rmSync(assertSafeRelativePath(root, relFile), { force: true });
+      }
+      for (const [relPath, content] of plan.writes) {
+        const target = assertSafeRelativePath(root, relPath);
+        const existed = existsSync(target);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, content, "utf8");
+        if (!existed) createdFiles.push(relPath);
+      }
+    } catch (commitError) {
+      for (const relPath of createdFiles) {
+        rmSync(path.join(root, relPath), { force: true });
+      }
+      for (const relDir of backedUpDirs) {
+        const target = path.join(root, relDir);
+        rmSync(target, { recursive: true, force: true });
+        mkdirSync(path.dirname(target), { recursive: true });
+        cpSync(path.join(backupRoot, relDir), target, { recursive: true, dereference: false });
+      }
+      for (const relFile of backedUpFiles) {
+        const target = path.join(root, relFile);
+        mkdirSync(path.dirname(target), { recursive: true });
+        cpSync(path.join(backupRoot, relFile), target, { dereference: false });
+      }
+      throw commitError;
     }
 
     return { applied: true, plan, findings: [] };
   } finally {
     rmSync(stagedRoot, { recursive: true, force: true });
+    rmSync(backupRoot, { recursive: true, force: true });
   }
 }
