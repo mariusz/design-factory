@@ -5,7 +5,7 @@ The design agent, writer, and reviewer read these component bundles and layouts 
 - `spec.yaml` — platform-neutral [Spectacular](https://spectacular.systems) component contract (`anatomy`, `props`, `default`, `variants`, token references)
 - `guidelines.yaml` — [Spectacular](https://spectacular.systems) consumer usage rules with RFC 2119 obligation levels (`must`, `should`, `should-not`, `must-not`, `may`)
 - `component.html` — canonical semantic HTML reference
-- `component.css` — token-only CSS reference (zero raw hex values)
+- `component.css` — token-only CSS (zero raw hex values), imported by `design-system.css`
 - `description.md` — concise usage, state, and accessibility summary
 
 Validate every component bundle (Spectacular JSON Schema + `DSPEC` semantic rules, token coverage against `design-system/tokens.css`, and `frame-lint`) with:

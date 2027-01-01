@@ -71,7 +71,13 @@ describe("serve-example", () => {
     const ds = sendInProcessRequest("/design-system/design-system.css");
     expect(ds.status).toBe(200);
     expect(ds.headers["content-type"]).toBe("text/css; charset=utf-8");
-    expect(ds.body).toContain(".ds-panel");
+    expect(ds.body).toContain('@import "./components/button/component.css";');
+    expect(ds.body).toContain(".ds-panel--padded");
+
+    const buttonCss = sendInProcessRequest("/design-system/components/button/component.css");
+    expect(buttonCss.status).toBe(200);
+    expect(buttonCss.headers["content-type"]).toBe("text/css; charset=utf-8");
+    expect(buttonCss.body).toContain(".ds-btn");
 
     const dashboard = sendInProcessRequest("/example/dashboard.html");
     expect(dashboard.status).toBe(200);

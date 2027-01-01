@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,28 @@ export type EvalSuiteReport = {
 
 function read(root: string, relativePath: string): string {
   return readFileSync(path.join(root, relativePath), "utf8");
+}
+
+function loadResolvedDesignSystemCss(root: string): {
+  readonly css: string;
+  readonly missingImports: readonly string[];
+} {
+  const dsDir = path.join(root, "design-system");
+  const entryCss = read(root, "design-system/design-system.css");
+  const missingImports: string[] = [];
+  const importPattern = /^\s*@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?\s*;\s*$/gm;
+
+  const css = entryCss.replace(importPattern, (_match, specifier: string) => {
+    const resolved = path.resolve(dsDir, specifier);
+    const relativeToDs = path.relative(dsDir, resolved);
+    if (relativeToDs.startsWith("..") || path.isAbsolute(relativeToDs) || !existsSync(resolved)) {
+      missingImports.push(specifier);
+      return "";
+    }
+    return readFileSync(resolved, "utf8");
+  });
+
+  return { css, missingImports };
 }
 
 function evalSlopFilterRejectsRound1(root: string): EvalResult {
@@ -123,7 +145,7 @@ function evalPickRecordContract(root: string): EvalResult {
 function evalBuiltScreenCompliance(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
   const html = read(root, "example/dashboard.html");
-  const dsCss = read(root, "design-system/design-system.css");
+  const { css: dsCss, missingImports } = loadResolvedDesignSystemCss(root);
   const pickYaml: unknown = parse(read(root, "specs/design-picks/dashboard.yaml"));
   const rawTokens =
     pickYaml !== null && typeof pickYaml === "object" && "tokens" in pickYaml
@@ -133,7 +155,9 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
     ? rawTokens.filter((item): item is string => typeof item === "string")
     : [];
 
-  const details: string[] = [];
+  const details: string[] = missingImports.map(
+    (specifier) => `design-system.css @import target not found: ${specifier}`,
+  );
 
   // Lint built screen + design system CSS together against frame-lint rules
   const syntheticInspect = parseInspectFrame(
@@ -189,7 +213,7 @@ function evalBuiltScreenCompliance(root: string): EvalResult {
 
 function evalBuiltScreenSpecContract(root: string): EvalResult {
   const html = read(root, "example/dashboard.html");
-  const dsCss = read(root, "design-system/design-system.css");
+  const { css: dsCss } = loadResolvedDesignSystemCss(root);
   const details: string[] = [];
 
   const h1Matches = [...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)];
@@ -320,7 +344,7 @@ function evalFactoryAndPrivacyGate(root: string): EvalResult {
 
 function evalDesignSystemKit(root: string): EvalResult {
   const sources = loadFrameLintSources(root);
-  const dsCss = read(root, "design-system/design-system.css");
+  const { css: dsCss, missingImports } = loadResolvedDesignSystemCss(root);
   const kitPages = [
     "design-system/components.html",
     "design-system/layouts/dashboard-split.html",
@@ -342,7 +366,9 @@ function evalDesignSystemKit(root: string): EvalResult {
     }),
   );
 
-  const details: string[] = [];
+  const details: string[] = missingImports.map(
+    (specifier) => `design-system.css @import target not found: ${specifier}`,
+  );
 
   for (const pagePath of kitPages) {
     const html = read(root, pagePath);
