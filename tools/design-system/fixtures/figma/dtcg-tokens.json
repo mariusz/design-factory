@@ -1,0 +1,24 @@
+{
+  "color": {
+    "$type": "color",
+    "brand": {
+      "primary": { "$value": "#1d4ed8" },
+      "surface": { "$value": "#ffffff" },
+      "ink": { "$value": "#111827" }
+    },
+    "action": {
+      "bg": { "$value": "{color.brand.primary}" }
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "md": { "$value": 16 }
+  },
+  "typography": {
+    "fontFamily": {
+      "$type": "fontFamily",
+      "body": { "$value": ["Inter", "sans-serif"] },
+      "display": { "$value": "IBM Plex Sans, sans-serif" }
+    }
+  }
+}

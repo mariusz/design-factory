@@ -1,0 +1,9 @@
+{
+  "name": "@example/acme-ui",
+  "version": "1.4.0",
+  "style": "tokens.css",
+  "types": "index.d.ts",
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

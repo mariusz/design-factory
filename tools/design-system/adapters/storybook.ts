@@ -1,0 +1,270 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+
+import { type DesignSystemIR, type IRComponent, parseDesignSystemIR } from "../ir.ts";
+import { sanitizeProvenanceUrl } from "../source.ts";
+import { extractRootTokenMap, normalizeTokenEntries } from "../tokens.ts";
+import { parseFigmaPayloadToIR } from "./figma.ts";
+
+export type StorybookAdapterOptions = {
+  readonly storybookDir?: string;
+  readonly storybookUrl?: string;
+  readonly tokensPath?: string;
+  readonly root?: string;
+  readonly fetchImpl?: typeof fetch;
+};
+
+const storyEntrySchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    title: z.string().min(1),
+    importPath: z.string().optional(),
+    type: z.enum(["story", "docs"]).optional(),
+    tags: z.array(z.string()).optional(),
+  })
+  .passthrough();
+
+const indexV5Schema = z
+  .object({
+    v: z.number(),
+    entries: z.record(z.string(), storyEntrySchema),
+  })
+  .passthrough();
+
+const storiesLegacySchema = z
+  .object({
+    v: z.number().optional(),
+    stories: z.record(z.string(), storyEntrySchema),
+  })
+  .passthrough();
+
+const GENERIC_FONTS = new Set([
+  "sans-serif",
+  "serif",
+  "monospace",
+  "system-ui",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+]);
+
+function slugifyComponentTitle(title: string): { readonly slug: string; readonly displayTitle: string; readonly category?: string } {
+  const segments = title
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  const displayTitle = segments[segments.length - 1] ?? title.trim();
+  const category = segments.length > 1 ? segments[0]?.toLowerCase() : undefined;
+
+  const slug = displayTitle
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+
+  return {
+    slug: slug.length > 0 ? slug : "component",
+    displayTitle,
+    ...(category !== undefined ? { category } : {}),
+  };
+}
+
+function extractFamiliesFromTokens(tokens: Readonly<Record<string, string>>): string[] {
+  const families = new Set<string>();
+  for (const [name, value] of Object.entries(tokens)) {
+    if (!name.includes("font")) continue;
+    for (const part of value.split(",")) {
+      const cleaned = part.replace(/["']/g, "").trim();
+      if (cleaned.length > 0 && !cleaned.startsWith("var(") && !GENERIC_FONTS.has(cleaned.toLowerCase()) && !/^[\d.]/.test(cleaned)) {
+        families.add(cleaned);
+      }
+    }
+  }
+  return [...families].sort();
+}
+
+function loadTokensFromFile(tokensPath: string): {
+  readonly tokens: Record<string, string>;
+  readonly typeFamilies: string[];
+} {
+  const raw = readFileSync(tokensPath, "utf8");
+  if (tokensPath.endsWith(".json")) {
+    const ir = parseFigmaPayloadToIR(JSON.parse(raw));
+    return { tokens: ir.tokens, typeFamilies: ir.typeFamilies };
+  }
+
+  const rootMap = extractRootTokenMap(raw);
+  const entries = [...rootMap.entries()].map(([rawName, value]) => ({ rawName, value }));
+  const normalized = normalizeTokenEntries(entries);
+  if (normalized.errors.length > 0) {
+    throw new Error(`Storybook token CSS normalization failed: ${normalized.errors.join("; ")}`);
+  }
+
+  return {
+    tokens: normalized.tokens,
+    typeFamilies: extractFamiliesFromTokens(normalized.tokens),
+  };
+}
+
+function parseManifestEntries(rawManifest: unknown): readonly z.infer<typeof storyEntrySchema>[] {
+  const v5 = indexV5Schema.safeParse(rawManifest);
+  if (v5.success) {
+    return Object.values(v5.data.entries);
+  }
+
+  const legacy = storiesLegacySchema.safeParse(rawManifest);
+  if (legacy.success) {
+    return Object.values(legacy.data.stories);
+  }
+
+  throw new Error("Unrecognized Storybook manifest; expected index.json (v5 entries) or stories.json (stories)");
+}
+
+function resolveLocalManifest(storybookDir: string): { readonly manifestPath: string; readonly searchDir: string } {
+  if (existsSync(storybookDir) && statSync(storybookDir).isFile()) {
+    return { manifestPath: storybookDir, searchDir: path.dirname(storybookDir) };
+  }
+
+  const candidates = [
+    path.join(storybookDir, "index.json"),
+    path.join(storybookDir, "storybook-static", "index.json"),
+    path.join(storybookDir, "stories.json"),
+    path.join(storybookDir, "storybook-static", "stories.json"),
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      return { manifestPath: candidate, searchDir: path.dirname(candidate) };
+    }
+  }
+
+  throw new Error(
+    `No Storybook index.json or stories.json found in "${storybookDir}". Run "npx storybook index" in your Storybook project or pass a built storybook-static directory.`,
+  );
+}
+
+function safeRefForPath(targetPath: string, root?: string): string {
+  if (root !== undefined) {
+    const rel = path.relative(path.resolve(root), path.resolve(targetPath));
+    if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return rel.split(path.sep).join("/");
+    }
+  }
+  return path.basename(targetPath);
+}
+
+export async function loadStorybookDesignSystem(
+  options: StorybookAdapterOptions,
+): Promise<DesignSystemIR> {
+  let rawManifest: unknown;
+  let componentRef: string;
+  let discoveredTokensPath = options.tokensPath;
+
+  if (options.storybookDir !== undefined) {
+    const { manifestPath, searchDir } = resolveLocalManifest(options.storybookDir);
+    rawManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    componentRef = safeRefForPath(manifestPath, options.root);
+
+    if (discoveredTokensPath === undefined) {
+      const candidateTokens = path.join(searchDir, "tokens.css");
+      if (existsSync(candidateTokens)) {
+        discoveredTokensPath = candidateTokens;
+      }
+    }
+  } else if (options.storybookUrl !== undefined) {
+    const cleanBase = sanitizeProvenanceUrl(options.storybookUrl);
+    componentRef = cleanBase;
+    const fetchFn = options.fetchImpl ?? fetch;
+
+    const indexUrl = `${options.storybookUrl.replace(/\/$/, "")}/index.json`;
+    let response = await fetchFn(indexUrl);
+    if (response.status === 404) {
+      const legacyUrl = `${options.storybookUrl.replace(/\/$/, "")}/stories.json`;
+      response = await fetchFn(legacyUrl);
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        `Failed to fetch Storybook manifest from ${cleanBase} (HTTP ${response.status}). Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+      );
+    }
+
+    rawManifest = await response.json();
+  } else {
+    throw new Error("Storybook source requires either --storybook-dir <dir> or --storybook-url <url>");
+  }
+
+  const entries = parseManifestEntries(rawManifest);
+  const grouped = new Map<
+    string,
+    {
+      readonly title: string;
+      readonly category?: string;
+      readonly variants: Set<string>;
+      readonly importPath?: string;
+    }
+  >();
+
+  for (const entry of entries) {
+    if (entry.type === "docs" || entry.tags?.includes("docs-only")) continue;
+
+    const { slug, displayTitle, category } = slugifyComponentTitle(entry.title);
+    const existing = grouped.get(slug);
+    if (existing !== undefined) {
+      existing.variants.add(entry.name);
+      continue;
+    }
+
+    grouped.set(slug, {
+      title: displayTitle,
+      ...(category !== undefined ? { category } : {}),
+      variants: new Set([entry.name]),
+      ...(entry.importPath !== undefined ? { importPath: entry.importPath } : {}),
+    });
+  }
+
+  const components: IRComponent[] = [...grouped.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([slug, data]) => ({
+      slug,
+      title: data.title,
+      ...(data.category !== undefined ? { category: data.category } : {}),
+      variants: [...data.variants].sort(),
+      description:
+        data.importPath !== undefined
+          ? `Storybook component sourced from \`${data.importPath}\`.`
+          : `Storybook component imported from ${componentRef}.`,
+    }));
+
+  const warnings: string[] = [];
+  let tokens: Record<string, string> = {};
+  let typeFamilies: string[] = [];
+  let tokensRef: string | undefined;
+
+  if (discoveredTokensPath !== undefined) {
+    const loaded = loadTokensFromFile(discoveredTokensPath);
+    tokens = loaded.tokens;
+    typeFamilies = loaded.typeFamilies;
+    tokensRef = safeRefForPath(discoveredTokensPath, options.root);
+  } else {
+    warnings.push(
+      "No --tokens CSS or JSON file was provided or discovered for Storybook; existing tokens.css values will be preserved.",
+    );
+  }
+
+  return parseDesignSystemIR({
+    schemaVersion: "1",
+    mode: "imported",
+    source: {
+      ...(tokensRef !== undefined ? { tokens: { kind: "storybook", ref: tokensRef } } : {}),
+      components: { kind: "storybook", ref: componentRef },
+    },
+    tokens,
+    typeFamilies,
+    components,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  });
+}
