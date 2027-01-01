@@ -27,7 +27,7 @@ Determine which source(s) apply (split sources are supported, such as Figma toke
 
 ## 2. Preview with dry-run first
 
-Always run the CLI in default `--dry-run` mode first so you can review the change plan and any `DESIGN.md` / `unslop-ui` guardrail conflicts before writing:
+Always run the CLI in default `--dry-run` mode first with the exact same flags you plan to apply (including `--prune-orphans` if you intend to prune) so you can review the change plan and any `DESIGN.md` / `unslop-ui` guardrail conflicts before writing:
 
 ```sh
 npm run setup-design-system -- --source <figma|storybook|library> <source-flags>
@@ -35,12 +35,12 @@ npm run setup-design-system -- --source <figma|storybook|library> <source-flags>
 
 Pass `--json` when you want structured output. Review:
 - Files to create, update, preserve, or remove
-- Retained orphan components (the built-in skeleton components stay intact unless `--prune-orphans` is passed)
+- Retained orphan components (the built-in skeleton components stay intact unless `--prune-orphans` is passed; `--prune-orphans` refuses to delete hand-authored or locally modified bundles)
 - Any `DESIGN.md` guardrail adjustments (for example, palettes that legitimately use `#ffffff` or `#000000`)
 
 ## 3. Apply atomically
 
-Once the dry-run plan looks right, re-run with `--apply` (add `--prune-orphans` only when the user wants unreferenced skeleton components removed):
+Once the dry-run plan looks right, re-run with the exact same flags plus `--apply` (never add `--prune-orphans` for the first time at apply time):
 
 ```sh
 npm run setup-design-system -- --source <figma|storybook|library> <source-flags> --apply

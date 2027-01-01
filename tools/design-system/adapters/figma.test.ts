@@ -225,7 +225,7 @@ describe("Figma design system adapter", () => {
           b: { $type: "color", $value: "{color.a}" },
         },
       }),
-    ).toThrow(/Cyclic DTCG alias/);
+    ).toThrow(/Cyclic CSS variable reference in DTCG/);
 
     try {
       parseFigmaPayloadToIR({
@@ -242,5 +242,32 @@ describe("Figma design system adapter", () => {
       expect(msg).toMatch(/Unsupported DTCG token \$value at "secret\.bad"/);
       expect(msg).not.toContain("LEAKED_SECRET");
     }
+
+    // Exact case-sensitive DTCG paths + shadow alias layers
+    expect(() =>
+      parseFigmaPayloadToIR({
+        brand: { $type: "color", $value: "#1d4ed8" },
+        alias: { $type: "color", $value: "{Brand}" },
+      }),
+    ).toThrow(/Unresolved DTCG alias/);
+
+    const layeredShadow = parseFigmaPayloadToIR({
+      shadow: {
+        base: {
+          $type: "shadow",
+          $value: { offsetX: "0px", offsetY: "1px", blur: "2px", color: "rgba(0, 0, 0, 0.08)" },
+        },
+        elevated: {
+          $type: "shadow",
+          $value: [
+            "{shadow.base}",
+            { offsetX: "0px", offsetY: "4px", blur: "12px", color: "rgba(0, 0, 0, 0.14)" },
+          ],
+        },
+      },
+    });
+    expect(layeredShadow.tokens["--shadow-elevated"]).toBe(
+      "var(--shadow-base), 0px 4px 12px rgba(0, 0, 0, 0.14)",
+    );
   });
 });

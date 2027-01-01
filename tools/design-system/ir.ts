@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { libraryBindingSchema, sourceProvenanceSchema } from "./source.ts";
+import {
+  libraryBindingSchema,
+  sourceProvenanceSchema,
+  STORYBOOK_TITLE_KEY_PATTERN,
+} from "./source.ts";
 import {
   MODE_NAME_PATTERN,
   TOKEN_NAME_PATTERN,
@@ -155,7 +159,7 @@ const sourceBlockSchema = z
     components: sourceProvenanceSchema.optional(),
     library: libraryBindingSchema.optional(),
     storybookSlugs: z
-      .record(z.string().trim().min(1), z.string().regex(COMPONENT_SLUG_PATTERN))
+      .record(z.string().regex(STORYBOOK_TITLE_KEY_PATTERN), z.string().regex(COMPONENT_SLUG_PATTERN))
       .optional(),
   })
   .strict();

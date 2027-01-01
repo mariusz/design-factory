@@ -96,12 +96,18 @@ function escapeRegExp(value: string) {
 
 export function lintRepo(
   root: string,
-  options: { readonly env?: NodeJS.ProcessEnv } = {},
+  options: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly extraPrivatePatterns?: readonly string[];
+  } = {},
 ) {
   const findings: string[] = [];
   const files = listLintFiles(root);
   const baseRules = vendorRules();
-  const privateRules = loadPrivatePatterns(root, options.env).map((literal) => ({
+  const combinedPrivate = [
+    ...new Set([...loadPrivatePatterns(root, options.env), ...(options.extraPrivatePatterns ?? [])]),
+  ];
+  const privateRules = combinedPrivate.map((literal) => ({
     pattern: new RegExp(escapeRegExp(literal), "i"),
     label: "private pattern",
   }));

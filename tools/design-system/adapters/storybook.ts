@@ -298,7 +298,7 @@ function parseStoryTitle(title: string): {
   const fullSlug = slugifySegment(segments.join("-"));
 
   return {
-    fullKey: segments.map((s) => s.toLowerCase()).join("/"),
+    fullKey: segments.map(slugifySegment).join("/"),
     leafSlug,
     fullSlug,
     displayTitle,
@@ -561,36 +561,50 @@ export async function loadStorybookDesignSystem(
     });
   }
 
-  // Preserve previously assigned title -> slug mappings so adding a new colliding
-  // leaf title (e.g. Filters/Chip) never renames an existing component (e.g. Actions/Chip -> chip).
+  // Preserve previously assigned title -> slug mappings AND reserve all retained prior slugs
+  // so adding a new colliding leaf title (e.g. Filters/Chip) never renames or hijacks an existing bundle.
   const existingSource = options.root !== undefined ? loadDesignSystemSource(options.root) : null;
   const priorSlugs = existingSource?.storybookSlugs ?? {};
   const assignedSlugs = new Map<string, string>();
-  const claimedSlugs = new Set<string>();
+  const claimedSlugs = new Set<string>(Object.values(priorSlugs));
 
-  for (const [fullKey] of groupedByFullTitle) {
+  const sortedGrouped = [...groupedByFullTitle.entries()].sort(([a], [b]) => a.localeCompare(b));
+
+  for (const [fullKey] of sortedGrouped) {
     const prior = priorSlugs[fullKey];
-    if (prior !== undefined && !claimedSlugs.has(prior)) {
+    if (prior !== undefined) {
       assignedSlugs.set(fullKey, prior);
-      claimedSlugs.add(prior);
     }
   }
 
   const leafCounts = new Map<string, number>();
-  for (const [fullKey, data] of groupedByFullTitle) {
+  for (const [fullKey, data] of sortedGrouped) {
     if (assignedSlugs.has(fullKey)) continue;
     leafCounts.set(data.leafSlug, (leafCounts.get(data.leafSlug) ?? 0) + 1);
   }
 
+  const allocateUniqueSlug = (preferred: string): string => {
+    if (!claimedSlugs.has(preferred)) {
+      claimedSlugs.add(preferred);
+      return preferred;
+    }
+    let counter = 2;
+    while (claimedSlugs.has(`${preferred}-${counter}`)) {
+      counter += 1;
+    }
+    const next = `${preferred}-${counter}`;
+    claimedSlugs.add(next);
+    return next;
+  };
+
   const storybookSlugs: Record<string, string> = {};
-  const components: IRComponent[] = [...groupedByFullTitle.entries()]
+  const components: IRComponent[] = sortedGrouped
     .map(([fullKey, data]) => {
       let slug = assignedSlugs.get(fullKey);
       if (slug === undefined) {
         const canUseLeaf =
           (leafCounts.get(data.leafSlug) ?? 0) === 1 && !claimedSlugs.has(data.leafSlug);
-        slug = canUseLeaf ? data.leafSlug : data.fullSlug;
-        claimedSlugs.add(slug);
+        slug = canUseLeaf ? allocateUniqueSlug(data.leafSlug) : allocateUniqueSlug(data.fullSlug);
       }
       storybookSlugs[fullKey] = slug;
       return {
@@ -614,6 +628,12 @@ export async function loadStorybookDesignSystem(
 
   if (discoveredTokensPath !== undefined) {
     const loaded = loadTokensFromFile(discoveredTokensPath);
+    const hasModes = Object.values(loaded.modes ?? {}).some((m) => Object.keys(m).length > 0);
+    if (options.tokensPath !== undefined && Object.keys(loaded.tokens).length === 0 && !hasModes) {
+      throw new Error(
+        `Explicit --tokens file "${options.tokensPath}" yielded no :root or mode tokens.`,
+      );
+    }
     tokens = loaded.tokens;
     modes = loaded.modes;
     typeFamilies = loaded.typeFamilies;

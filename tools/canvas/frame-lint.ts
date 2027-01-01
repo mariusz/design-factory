@@ -250,7 +250,7 @@ function guardrailSectionsText(designMd: string) {
   return sections.length > 0 ? sections.join("\n") : designMd;
 }
 
-function designRejectsHex(designMd: string, hex: string) {
+export function designRejectsHex(designMd: string, hex: string) {
   const needle = hex.toLowerCase();
   const negative = /\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i;
 

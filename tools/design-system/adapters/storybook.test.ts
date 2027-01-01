@@ -187,6 +187,26 @@ describe("Storybook design system adapter", () => {
 
       const secondIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
       expect(secondIr.components.map((c) => c.slug)).toEqual(["chip", "filters-chip"]);
+
+      // Omitting Actions/Chip without pruning still reserves "chip" so Filters/Chip never hijacks it
+      writeFileSync(
+        path.join(sbDir, "index.json"),
+        JSON.stringify({
+          v: 5,
+          entries: {
+            "filters-chip--default": { id: "filters-chip--default", name: "Default", title: "Filters/Chip", type: "story" },
+          },
+        }),
+      );
+      const thirdIr = await loadStorybookDesignSystem({ storybookDir: sbDir, root: dir });
+      expect(thirdIr.components.map((c) => c.slug)).toEqual(["filters-chip"]);
+
+      // Explicit theme-only --tokens CSS with zero :root/mode tokens fails clearly
+      const emptyTokens = path.join(dir, "theme-only.css");
+      writeFileSync(emptyTokens, `[data-theme="dark"] { --only-dark: #111; }\n`);
+      await expect(
+        loadStorybookDesignSystem({ storybookDir: sbDir, tokensPath: emptyTokens, root: dir }),
+      ).rejects.toThrow(/yielded no :root or mode tokens/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

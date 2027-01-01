@@ -16,6 +16,7 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 
 import { validateDesignPickRecords } from "../canvas/design-pick.ts";
+import { designRejectsHex } from "../canvas/frame-lint.ts";
 import { lintRepo, loadPrivatePatterns } from "../lint.ts";
 import { validateDesignSystemComponents } from "./components.ts";
 import type { DesignSystemIR, IRComponent } from "./ir.ts";
@@ -25,9 +26,9 @@ import {
   SOURCE_MANIFEST_PATH,
 } from "./source.ts";
 import {
-  extractDefinedTokens,
   extractRootTokenMap,
   validateAssetUrls,
+  validateCssTokenReferences,
 } from "./tokens.ts";
 
 const CSS_START = "/* design-system:managed:start */";
@@ -107,66 +108,31 @@ function isUnmodifiedSkeletonImpl(relPath: string, content: string): boolean {
   return sha256Hex(content) === expectedHash;
 }
 
-function extractDirectVarRefs(value: string): string[] {
-  const refs: string[] = [];
-  for (const match of value.matchAll(/var\(\s*(--[a-z][\w-]*)\s*(,|\))/g)) {
-    const token = match[1];
-    const delim = match[2];
-    // Only require resolution when no fallback value is provided
-    if (token !== undefined && delim === ")") {
-      refs.push(token);
-    }
-  }
-  return refs;
+const SKELETON_COMPONENT_SLUGS = new Set(
+  Object.keys(SKELETON_IMPL_HASHES)
+    .map((key) => /^design-system\/components\/([^/]+)\//.exec(key)?.[1])
+    .filter((slug): slug is string => slug !== undefined),
+);
+
+function hasActualTokenValues(ir: DesignSystemIR): boolean {
+  return (
+    Object.keys(ir.tokens).length > 0 ||
+    Object.values(ir.modes ?? {}).some((modeMap) => Object.keys(modeMap).length > 0)
+  );
 }
 
 function validateTokenReferenceGraph(
   baseTokens: ReadonlyMap<string, string>,
   modeTokens: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): void {
-  const checkScope = (label: string, scopeMap: ReadonlyMap<string, string>) => {
-    for (const [name, value] of scopeMap) {
-      for (const ref of extractDirectVarRefs(value)) {
-        if (!scopeMap.has(ref)) {
-          throw new Error(`Unresolved CSS variable reference ${ref} in ${label} token ${name}`);
-        }
-      }
-    }
-
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-    const dfs = (node: string, stack: string[]) => {
-      if (visited.has(node)) return;
-      if (visiting.has(node)) {
-        const cycleStart = stack.indexOf(node);
-        const cycle = [...stack.slice(cycleStart), node].join(" -> ");
-        throw new Error(`Cyclic CSS variable reference in ${label}: ${cycle}`);
-      }
-      visiting.add(node);
-      const val = scopeMap.get(node);
-      if (val !== undefined) {
-        for (const ref of extractDirectVarRefs(val)) {
-          if (scopeMap.has(ref)) {
-            dfs(ref, [...stack, node]);
-          }
-        }
-      }
-      visiting.delete(node);
-      visited.add(node);
-    };
-
-    for (const key of scopeMap.keys()) {
-      dfs(key, []);
-    }
-  };
-
-  checkScope(":root", baseTokens);
+  validateCssTokenReferences(baseTokens, ":root");
   for (const [modeName, overrides] of Object.entries(modeTokens)) {
+    if (Object.keys(overrides).length === 0) continue;
     const mergedMode = new Map(baseTokens);
     for (const [k, v] of Object.entries(overrides)) {
       mergedMode.set(k, v);
     }
-    checkScope(`mode "${modeName}"`, mergedMode);
+    validateCssTokenReferences(mergedMode, `mode "${modeName}"`);
   }
 }
 
@@ -216,10 +182,17 @@ function assertNoSymlinksInTree(dirPath: string): void {
   }
 }
 
-function assertOwnedBundleDirForPruning(root: string, relDir: string): void {
+function assertOwnedBundleDirForPruning(
+  root: string,
+  relDir: string,
+  existingSource: DesignSystemSource | null,
+): void {
   const absDir = assertSafeRelativePath(root, relDir);
   const stat = lstatOrNull(absDir);
   if (stat === null || !stat.isDirectory()) return;
+
+  const slug = path.posix.basename(relDir);
+  const isSkeletonSlug = SKELETON_COMPONENT_SLUGS.has(slug);
 
   for (const entry of readdirSync(absDir, { withFileTypes: true })) {
     if (entry.isSymbolicLink() || entry.isDirectory() || !BUNDLE_FILE_NAMES.has(entry.name)) {
@@ -227,7 +200,40 @@ function assertOwnedBundleDirForPruning(root: string, relDir: string): void {
         `Refusing to prune "${relDir}" because it contains unmanaged entry "${entry.name}". Remove it manually if intended.`,
       );
     }
+
+    const fileRel = `${relDir}/${entry.name}`;
+    const content = readFileSync(path.join(absDir, entry.name), "utf8");
+    const hash = sha256Hex(content);
+
+    if (entry.name === "component.html" || entry.name === "component.css") {
+      const ownedSkeleton = isUnmodifiedSkeletonImpl(fileRel, content);
+      const ownedGenerated = existingSource?.managedImplHashes?.[fileRel] === hash;
+      if (!ownedSkeleton && !ownedGenerated) {
+        throw new Error(
+          `Refusing to prune "${relDir}" because "${entry.name}" is hand-authored or locally modified. Remove it manually if intended.`,
+        );
+      }
+    } else if (entry.name === "guidelines.yaml" || entry.name === "description.md") {
+      const ownedGenerated = existingSource?.managedScaffoldHashes?.[fileRel] === hash;
+      if (!isSkeletonSlug && !ownedGenerated) {
+        throw new Error(
+          `Refusing to prune "${relDir}" because "${entry.name}" is hand-authored or locally modified. Remove it manually if intended.`,
+        );
+      }
+    }
   }
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let pos = 0;
+  while (true) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) break;
+    count += 1;
+    pos = idx + needle.length;
+  }
+  return count;
 }
 
 function replaceManagedRegion(
@@ -236,25 +242,35 @@ function replaceManagedRegion(
   startMarker: string,
   endMarker: string,
 ): string {
+  const startCount = countOccurrences(existing, startMarker);
+  const endCount = countOccurrences(existing, endMarker);
+
+  if (startCount === 0 && endCount === 0) {
+    const trimmed = existing.trimEnd();
+    if (trimmed.length === 0) {
+      return `${startMarker}\n${managedBlock}\n${endMarker}\n`;
+    }
+    return `${trimmed}\n\n${startMarker}\n${managedBlock}\n${endMarker}\n`;
+  }
+
   const startIdx = existing.indexOf(startMarker);
   const endIdx = existing.indexOf(endMarker);
-
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    const before = existing.slice(0, startIdx);
-    const after = existing.slice(endIdx + endMarker.length);
-    return `${before}${startMarker}\n${managedBlock}\n${endMarker}${after}`;
+  if (startCount !== 1 || endCount !== 1 || endIdx <= startIdx) {
+    throw new Error(
+      `Malformed managed markers (${startMarker} / ${endMarker}): expected either zero markers or one ordered start/end pair`,
+    );
   }
 
-  const trimmed = existing.trimEnd();
-  if (trimmed.length === 0) {
-    return `${startMarker}\n${managedBlock}\n${endMarker}\n`;
-  }
-  return `${trimmed}\n\n${startMarker}\n${managedBlock}\n${endMarker}\n`;
+  const before = existing.slice(0, startIdx);
+  const after = existing.slice(endIdx + endMarker.length);
+  return `${before}${startMarker}\n${managedBlock}\n${endMarker}${after}`;
 }
 
 export function mergeTokensCss(existingTokensCss: string, ir: DesignSystemIR): string {
   const tokenEntries = Object.entries(ir.tokens).sort(([a], [b]) => a.localeCompare(b));
-  const modeEntries = Object.entries(ir.modes ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const modeEntries = Object.entries(ir.modes ?? {})
+    .filter(([, modeTokens]) => Object.keys(modeTokens).length > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
 
   if (tokenEntries.length === 0 && modeEntries.length === 0) {
     return existingTokensCss;
@@ -360,6 +376,24 @@ export function mergeDesignMd(
 
       next = `${next.slice(0, gStart)}${updatedBody}${next.slice(gEnd)}`;
     }
+
+    // Also report any remaining active rejection (e.g. under ## Rejected looks) without editing custom prose
+    if (hasPureWhite && designRejectsHex(next, "#ffffff")) {
+      const alreadyNoted = conflicts.some((c) => c.includes("#ffffff") && c.includes("left untouched"));
+      if (!alreadyNoted) {
+        conflicts.push(
+          "DESIGN.md still rejects pure #ffffff (for example under ## Rejected looks) while imported tokens use #ffffff; left custom prose untouched for manual review.",
+        );
+      }
+    }
+    if (hasPureBlack && designRejectsHex(next, "#000000")) {
+      const alreadyNoted = conflicts.some((c) => c.includes("#000000") && c.includes("left untouched"));
+      if (!alreadyNoted) {
+        conflicts.push(
+          "DESIGN.md still rejects pure #000000 (for example under ## Rejected looks) while imported tokens use #000000; left custom prose untouched for manual review.",
+        );
+      }
+    }
   }
 
   for (const family of ir.typeFamilies) {
@@ -404,7 +438,7 @@ export function mergeDesignMd(
   const sectionBody = next.slice(sectionStart, sectionEnd);
 
   let updatedSectionBody: string;
-  if (sectionBody.includes(MD_START) && sectionBody.includes(MD_END)) {
+  if (sectionBody.includes(MD_START) || sectionBody.includes(MD_END)) {
     updatedSectionBody = replaceManagedRegion(sectionBody, managedBullets, MD_START, MD_END);
   } else {
     const trimmedBody = sectionBody.trim();
@@ -429,10 +463,16 @@ export function mergeSourceManifest(
     readonly nextScaffoldHashes?: Readonly<Record<string, string>>;
   } = {},
 ): DesignSystemSource {
-  const hasIncomingTokens = Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0;
+  const hasIncomingTokens = hasActualTokenValues(ir);
   const hasIncomingComponents = ir.components.length > 0;
   const preserveExistingComponents = !hasIncomingComponents;
   const componentsOnlyImport = !hasIncomingTokens && hasIncomingComponents;
+  const isSourceReplacement =
+    hasIncomingComponents &&
+    (ir.mode === "connected" ||
+      (existing?.components?.ref !== undefined &&
+        ir.source.components?.ref !== undefined &&
+        existing.components.ref !== ir.source.components.ref));
 
   const nextMode =
     preserveExistingComponents && existing?.mode === "connected"
@@ -468,6 +508,8 @@ export function mergeSourceManifest(
       } else {
         delete nextManagedTokenRefs[component.slug];
       }
+    } else if (isSourceReplacement) {
+      delete nextManagedTokenRefs[component.slug];
     }
   }
 
@@ -525,6 +567,7 @@ function buildComponentSpec(
   component: IRComponent,
   existingRawYaml?: string,
   previouslyManagedTokenKeys?: readonly string[],
+  clearManagedTokenRefsOnOmission = false,
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
     const parsed: unknown = parse(existingRawYaml);
@@ -542,17 +585,21 @@ function buildComponentSpec(
     anatomy.root = rootAnatomy;
     merged.anatomy = anatomy;
 
-    if (component.tokenRefs !== undefined) {
+    if (
+      component.tokenRefs !== undefined ||
+      (clearManagedTokenRefsOnOmission && (previouslyManagedTokenKeys?.length ?? 0) > 0)
+    ) {
       const def = (merged.default ?? {}) as Record<string, unknown>;
       const elements = (def.elements ?? {}) as Record<string, unknown>;
       const rootEl = (elements.root ?? {}) as Record<string, unknown>;
       const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
+      const incomingRefs = component.tokenRefs ?? {};
       for (const oldKey of previouslyManagedTokenKeys ?? []) {
-        if (!(oldKey in component.tokenRefs)) {
+        if (!(oldKey in incomingRefs)) {
           delete styles[oldKey];
         }
       }
-      for (const [propName, ref] of Object.entries(component.tokenRefs)) {
+      for (const [propName, ref] of Object.entries(incomingRefs)) {
         styles[propName] = { $token: ref.token, $type: ref.type };
       }
       rootEl.styles = styles;
@@ -777,14 +824,8 @@ export function planDesignSystemEmit(
   if (tokensAssetError !== null) {
     throw new Error(`Refusing to stage tokens.css: ${tokensAssetError}`);
   }
-  if (Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0) {
+  if (hasActualTokenValues(ir)) {
     const mergedRootMap = extractRootTokenMap(nextTokens);
-    // Include any non-root defined tokens (if any) in fallback check
-    for (const defined of extractDefinedTokens(nextTokens)) {
-      if (!mergedRootMap.has(defined)) {
-        mergedRootMap.set(defined, "");
-      }
-    }
     validateTokenReferenceGraph(mergedRootMap, ir.modes ?? {});
   }
   recordWrite("tokens.css", nextTokens);
@@ -795,6 +836,12 @@ export function planDesignSystemEmit(
   const mergedDesign = mergeDesignMd(existingDesignMd, ir);
   conflicts.push(...mergedDesign.conflicts);
   recordWrite("DESIGN.md", mergedDesign.content);
+
+  const clearManagedTokenRefsOnOmission =
+    ir.mode === "connected" ||
+    (existingSource?.components?.ref !== undefined &&
+      ir.source.components?.ref !== undefined &&
+      existingSource.components.ref !== ir.source.components.ref);
 
   // 4. Component bundles
   for (const component of ir.components) {
@@ -810,6 +857,7 @@ export function planDesignSystemEmit(
           component,
           existingSpecRaw,
           existingSource?.managedTokenRefs?.[component.slug],
+          clearManagedTokenRefsOnOmission,
         ),
       ),
     );
@@ -924,7 +972,7 @@ export function planDesignSystemEmit(
       if (incomingSlugs.has(slug)) continue;
       const relDir = `design-system/components/${slug}`;
       if (options.pruneOrphans) {
-        assertOwnedBundleDirForPruning(root, relDir);
+        assertOwnedBundleDirForPruning(root, relDir, existingSource);
         deleteDirs.push(relDir);
         removals.push(relDir);
       } else {
@@ -1054,7 +1102,7 @@ export function applyDesignSystemEmit(
     const pickFindings = validateDesignPickRecords(root, stagedTokensCss);
     const privatePatterns = loadPrivatePatterns(root);
     const lintFindings = lintRepo(stagedRoot, {
-      env: privatePatterns.length > 0 ? { PRIVATE_PATTERNS: privatePatterns.join(",") } : {},
+      extraPrivatePatterns: privatePatterns,
     });
 
     const findings = [...componentFindings, ...pickFindings, ...lintFindings];
@@ -1067,8 +1115,9 @@ export function applyDesignSystemEmit(
     const createdFiles: string[] = [];
     const createdDirs: string[] = [];
 
+    const existingSourceForApply = loadDesignSystemSource(root);
     for (const relDir of plan.deleteDirs) {
-      assertOwnedBundleDirForPruning(root, relDir);
+      assertOwnedBundleDirForPruning(root, relDir, existingSourceForApply);
       const target = assertSafeRelativePath(root, relDir);
       if (lstatOrNull(target) !== null) {
         const backup = path.join(backupRoot, relDir);

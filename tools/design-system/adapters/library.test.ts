@@ -210,6 +210,32 @@ describe("Connected library design system adapter", () => {
       });
       expect(subWithTokens.source.library?.stylesheet).toBe("@acme/subpaths/styles.css");
       expect(subWithTokens.source.tokens).toEqual({ kind: "local", ref: "custom-tokens.css" });
+
+      // 5. TypeScript extension substitution (./dist/button.js -> ./dist/button.d.ts) and `import type` exclusion
+      const jsSubPkg = path.join(dir, "node_modules/@acme/js-sub");
+      mkdirSync(path.join(jsSubPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(jsSubPkg, "package.json"),
+        JSON.stringify({
+          name: "@acme/js-sub",
+          version: "1.0.0",
+          exports: {
+            "./button": "./dist/button.js",
+          },
+        }),
+      );
+      writeFileSync(
+        path.join(jsSubPkg, "dist/button.d.ts"),
+        `import type { ButtonSize } from "./types.js";\ndeclare const Button: () => void;\nexport { ButtonSize, Button };\n`,
+      );
+      writeFileSync(path.join(jsSubPkg, "dist/button.js"), "export const Button = () => {};\n");
+      const jsSubIr = loadConnectedLibraryDesignSystem({
+        root: dir,
+        packageName: "@acme/js-sub",
+        components: ["Button"],
+      });
+      expect(jsSubIr.components.map((c) => c.exportName)).toEqual(["Button"]);
+      expect(jsSubIr.source.library?.components?.button?.importPath).toBe("@acme/js-sub/button");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

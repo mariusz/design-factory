@@ -193,6 +193,27 @@ function resolveRuntimeRelForExport(
   return undefined;
 }
 
+function resolveDtsFromTargetString(pkgDir: string, target: string): string | undefined {
+  if (target.endsWith(".d.ts") || target.endsWith(".d.mts") || target.endsWith(".d.cts")) {
+    return resolveContainedPackageFile(pkgDir, target);
+  }
+  // Apply TypeScript extension substitution for exported JS targets (e.g. ./dist/button.js -> ./dist/button.d.ts)
+  const jsMatch = /^(.*)\.(m|c)?js$/.exec(target);
+  if (jsMatch?.[1] !== undefined) {
+    const stem = jsMatch[1];
+    const extPrefix = jsMatch[2] ?? "";
+    const candidates = [
+      `${stem}.d.${extPrefix}ts`,
+      `${stem}.d.ts`,
+    ];
+    for (const candidate of candidates) {
+      const resolved = resolveContainedPackageFile(pkgDir, candidate);
+      if (resolved !== undefined) return resolved;
+    }
+  }
+  return undefined;
+}
+
 function collectExportTypes(
   pkgDir: string,
   target: unknown,
@@ -203,8 +224,23 @@ function collectExportTypes(
 ): void {
   if (depth > 4 || target === null || target === undefined) return;
   if (typeof target === "string") {
-    if (target.endsWith(".d.ts") || target.endsWith(".d.mts") || target.endsWith(".d.cts")) {
-      const resolved = resolveContainedPackageFile(pkgDir, target);
+    const resolved = resolveDtsFromTargetString(pkgDir, target);
+    if (resolved !== undefined && !byFile.has(resolved)) {
+      const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
+      byFile.set(resolved, {
+        filePath: resolved,
+        ...(subpath !== undefined ? { subpath } : {}),
+        ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
+      });
+    }
+    return;
+  }
+  if (typeof target === "object" && !Array.isArray(target)) {
+    const record = target as Record<string, unknown>;
+    const beforeSize = byFile.size;
+    // Prefer explicit "types" condition first
+    if (typeof record.types === "string") {
+      const resolved = resolveContainedPackageFile(pkgDir, record.types);
       if (resolved !== undefined && !byFile.has(resolved)) {
         const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
         byFile.set(resolved, {
@@ -214,21 +250,11 @@ function collectExportTypes(
         });
       }
     }
-    return;
-  }
-  if (typeof target === "object" && !Array.isArray(target)) {
-    for (const [key, value] of Object.entries(target as Record<string, unknown>)) {
-      if (key === "types" && typeof value === "string") {
-        const resolved = resolveContainedPackageFile(pkgDir, value);
-        if (resolved !== undefined && !byFile.has(resolved)) {
-          const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
-          byFile.set(resolved, {
-            filePath: resolved,
-            ...(subpath !== undefined ? { subpath } : {}),
-            ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
-          });
-        }
-      } else if (typeof value === "object" && value !== null) {
+    for (const [key, value] of Object.entries(record)) {
+      if (key === "types") continue;
+      if (typeof value === "object" && value !== null) {
+        collectExportTypes(pkgDir, value, subpath, byFile, rootTarget, depth + 1);
+      } else if (typeof value === "string" && byFile.size === beforeSize) {
         collectExportTypes(pkgDir, value, subpath, byFile, rootTarget, depth + 1);
       }
     }
@@ -351,6 +377,41 @@ function classifyDtsDeclarations(text: string): {
   )) {
     if (match[1] !== undefined && !valueNames.has(match[1])) {
       typeOnlyNames.add(match[1]);
+    }
+  }
+  // Track `import type { A, B as C }` and `import type DefaultType`
+  for (const match of text.matchAll(
+    /(?:^|\n)\s*import\s+type\s+(?:([A-Z][A-Za-z0-9]*)\s*(?:,\s*)?)?(?:\{([^}]+)\})?\s*from\s*["'][^"']+["']/g,
+  )) {
+    if (match[1] !== undefined && !valueNames.has(match[1])) {
+      typeOnlyNames.add(match[1]);
+    }
+    if (match[2] !== undefined) {
+      for (const part of match[2].split(",")) {
+        const cleaned = part.trim();
+        if (cleaned.length === 0) continue;
+        const aliasParts = cleaned.split(/\s+as\s+/);
+        const local = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
+        if (/^[A-Z][A-Za-z0-9]*$/.test(local) && !valueNames.has(local)) {
+          typeOnlyNames.add(local);
+        }
+      }
+    }
+  }
+  // Track inline type specifiers in `import { type Foo, type Bar as Baz, Value } from "..."`
+  for (const match of text.matchAll(
+    /(?:^|\n)\s*import\s+(?!type\b)(?:[A-Za-z0-9_$]+\s*,\s*)?\{([^}]+)\}\s*from\s*["'][^"']+["']/g,
+  )) {
+    if (match[1] === undefined) continue;
+    for (const part of match[1].split(",")) {
+      const cleaned = part.trim();
+      if (!cleaned.startsWith("type ")) continue;
+      const body = cleaned.slice("type ".length).trim();
+      const aliasParts = body.split(/\s+as\s+/);
+      const local = (aliasParts[1] ?? aliasParts[0] ?? "").trim();
+      if (/^[A-Z][A-Za-z0-9]*$/.test(local) && !valueNames.has(local)) {
+        typeOnlyNames.add(local);
+      }
     }
   }
   return { valueNames, typeOnlyNames };
@@ -541,6 +602,13 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
         }
         tokens = normalized.tokens;
         typeFamilies = extractFamiliesFromTokens(tokens);
+      }
+
+      const hasModes = Object.values(modes ?? {}).some((m) => Object.keys(m).length > 0);
+      if (options.tokensPath !== undefined && Object.keys(tokens).length === 0 && !hasModes) {
+        throw new Error(
+          `Explicit --tokens file "${options.tokensPath}" yielded no :root or mode tokens.`,
+        );
       }
     }
   }

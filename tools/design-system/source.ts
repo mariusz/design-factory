@@ -230,6 +230,9 @@ export const libraryBindingSchema = z
     }
   });
 
+export const STORYBOOK_TITLE_KEY_PATTERN =
+  /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
+
 export const designSystemSourceSchema = z
   .object({
     schemaVersion: z.literal("1"),
@@ -241,7 +244,7 @@ export const designSystemSourceSchema = z
       .record(z.string().regex(COMPONENT_SLUG_PATTERN), z.array(z.string().trim().min(1)))
       .optional(),
     storybookSlugs: z
-      .record(z.string().trim().min(1), z.string().regex(COMPONENT_SLUG_PATTERN))
+      .record(z.string().regex(STORYBOOK_TITLE_KEY_PATTERN), z.string().regex(COMPONENT_SLUG_PATTERN))
       .optional(),
     managedImplHashes: z
       .record(z.string().trim().min(1), z.string().regex(/^[a-f0-9]{64}$/))

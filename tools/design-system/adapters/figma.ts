@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { type DesignSystemIR, parseDesignSystemIR } from "../ir.ts";
-import { normalizeTokenEntries, normalizeTokenName, validateModeName } from "../tokens.ts";
+import {
+  normalizeTokenEntries,
+  normalizeTokenName,
+  validateCssTokenReferences,
+  validateModeName,
+} from "../tokens.ts";
 
 export type FigmaAdapterOptions = {
   readonly inputPath?: string;
@@ -102,7 +107,18 @@ function dtcgPathToTokenName(rawPath: string): string {
   return normalizeTokenName(segments.join("."));
 }
 
-function formatDtcgShadow(value: unknown, tokenPath: string): string {
+function formatDtcgShadow(
+  value: unknown,
+  tokenPath: string,
+  exactPathMap?: ReadonlyMap<string, string>,
+): string {
+  if (typeof value === "string") {
+    const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
+    if (aliasMatch?.[1] !== undefined) {
+      return resolveDtcgAlias(aliasMatch[1], tokenPath, exactPathMap);
+    }
+    throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: string)`);
+  }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`Unsupported DTCG shadow value at "${tokenPath}" (type: ${typeof value})`);
   }
@@ -110,12 +126,14 @@ function formatDtcgShadow(value: unknown, tokenPath: string): string {
   if (rec.offsetX === undefined || rec.offsetY === undefined || rec.blur === undefined || rec.color === undefined) {
     throw new Error(`Incomplete DTCG shadow object at "${tokenPath}"`);
   }
-  const offsetX = formatDtcgValue(rec.offsetX, "dimension", `${tokenPath}.offsetX`);
-  const offsetY = formatDtcgValue(rec.offsetY, "dimension", `${tokenPath}.offsetY`);
-  const blur = formatDtcgValue(rec.blur, "dimension", `${tokenPath}.blur`);
+  const offsetX = formatDtcgValue(rec.offsetX, "dimension", `${tokenPath}.offsetX`, exactPathMap);
+  const offsetY = formatDtcgValue(rec.offsetY, "dimension", `${tokenPath}.offsetY`, exactPathMap);
+  const blur = formatDtcgValue(rec.blur, "dimension", `${tokenPath}.blur`, exactPathMap);
   const spread =
-    rec.spread !== undefined ? formatDtcgValue(rec.spread, "dimension", `${tokenPath}.spread`) : undefined;
-  const color = formatDtcgValue(rec.color, "color", `${tokenPath}.color`);
+    rec.spread !== undefined
+      ? formatDtcgValue(rec.spread, "dimension", `${tokenPath}.spread`, exactPathMap)
+      : undefined;
+  const color = formatDtcgValue(rec.color, "color", `${tokenPath}.color`, exactPathMap);
   const parts = [
     ...(rec.inset === true ? ["inset"] : []),
     offsetX,
@@ -127,11 +145,32 @@ function formatDtcgShadow(value: unknown, tokenPath: string): string {
   return parts.join(" ");
 }
 
-function formatDtcgValue(value: unknown, tokenType?: string, tokenPath = "<token>"): string {
+function resolveDtcgAlias(
+  rawAliasPath: string,
+  referencingPath: string,
+  exactPathMap?: ReadonlyMap<string, string>,
+): string {
+  const trimmed = rawAliasPath.trim();
+  if (exactPathMap !== undefined) {
+    const exactTarget = exactPathMap.get(trimmed);
+    if (exactTarget === undefined) {
+      throw new Error(`Unresolved DTCG alias "{${trimmed}}" referenced by "${referencingPath}"`);
+    }
+    return `var(${exactTarget})`;
+  }
+  return `var(${dtcgPathToTokenName(trimmed)})`;
+}
+
+function formatDtcgValue(
+  value: unknown,
+  tokenType?: string,
+  tokenPath = "<token>",
+  exactPathMap?: ReadonlyMap<string, string>,
+): string {
   if (typeof value === "string") {
     const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
     if (aliasMatch?.[1] !== undefined) {
-      return `var(${dtcgPathToTokenName(aliasMatch[1])})`;
+      return resolveDtcgAlias(aliasMatch[1], tokenPath, exactPathMap);
     }
     return value.trim();
   }
@@ -151,7 +190,9 @@ function formatDtcgValue(value: unknown, tokenType?: string, tokenPath = "<token
       if (value.length === 0) {
         throw new Error(`Unsupported empty DTCG shadow array at "${tokenPath}"`);
       }
-      return value.map((item, idx) => formatDtcgShadow(item, `${tokenPath}[${idx}]`)).join(", ");
+      return value
+        .map((item, idx) => formatDtcgShadow(item, `${tokenPath}[${idx}]`, exactPathMap))
+        .join(", ");
     }
     if (tokenType === "fontFamily" || value.every((item) => typeof item === "string")) {
       if (!value.every((item) => typeof item === "string")) {
@@ -172,7 +213,7 @@ function formatDtcgValue(value: unknown, tokenType?: string, tokenPath = "<token
       tokenType === "shadow" ||
       ("offsetX" in record && "offsetY" in record && "blur" in record && "color" in record)
     ) {
-      return formatDtcgShadow(record, tokenPath);
+      return formatDtcgShadow(record, tokenPath, exactPathMap);
     }
     if (typeof record.value === "number" && typeof record.unit === "string") {
       return `${record.value}${record.unit}`;
@@ -222,12 +263,20 @@ function formatDtcgValue(value: unknown, tokenType?: string, tokenPath = "<token
   );
 }
 
-function collectDtcgTokens(
+type RawDtcgNode = {
+  readonly rawName: string;
+  readonly exactPath: string;
+  readonly isGroupRoot: boolean;
+  readonly tokenType: string | undefined;
+  readonly rawValue: unknown;
+};
+
+function collectDtcgRawNodes(
   node: Record<string, unknown>,
   prefix: readonly string[],
   inheritedType: string | undefined,
-  entries: RawTokenEntry[],
-  fontFamilies: Set<string>,
+  nodes: RawDtcgNode[],
+  isGroupRoot = false,
   depth = 0,
 ): void {
   if (depth > MAX_DTCG_DEPTH) {
@@ -236,43 +285,74 @@ function collectDtcgTokens(
   const groupType = typeof node.$type === "string" ? node.$type : inheritedType;
 
   if ("$value" in node) {
-    if (entries.length >= MAX_DTCG_TOKENS) {
+    if (nodes.length >= MAX_DTCG_TOKENS) {
       throw new Error(`DTCG token count exceeds maximum supported limit (${MAX_DTCG_TOKENS})`);
     }
     const rawName = prefix.join(".");
-    const formatted = formatDtcgValue(node.$value, groupType, rawName);
-    entries.push({ rawName, value: formatted });
-
-    if (groupType === "fontFamily" || FONT_KEY_HINT.test(rawName)) {
-      for (const family of extractFamiliesFromFontValue(formatted)) {
-        fontFamilies.add(family);
-      }
-    }
+    const exactPath = isGroupRoot ? `${rawName}.$root` : rawName;
+    nodes.push({
+      rawName,
+      exactPath,
+      isGroupRoot,
+      tokenType: groupType,
+      rawValue: node.$value,
+    });
     return;
   }
 
   for (const [key, child] of Object.entries(node)) {
     if (key === "$root" && child !== null && typeof child === "object" && !Array.isArray(child)) {
-      collectDtcgTokens(
+      collectDtcgRawNodes(
         child as Record<string, unknown>,
         prefix,
         groupType,
-        entries,
-        fontFamilies,
+        nodes,
+        true,
         depth + 1,
       );
       continue;
     }
     if (key.startsWith("$")) continue;
     if (child !== null && typeof child === "object" && !Array.isArray(child)) {
-      collectDtcgTokens(
+      collectDtcgRawNodes(
         child as Record<string, unknown>,
         [...prefix, key],
         groupType,
-        entries,
-        fontFamilies,
+        nodes,
+        false,
         depth + 1,
       );
+    }
+  }
+}
+
+function collectDtcgTokens(
+  rootNode: Record<string, unknown>,
+  entries: RawTokenEntry[],
+  fontFamilies: Set<string>,
+): void {
+  const rawNodes: RawDtcgNode[] = [];
+  collectDtcgRawNodes(rootNode, [], undefined, rawNodes);
+
+  // Build exact, case-sensitive DTCG path -> normalized CSS custom property map before resolving aliases
+  const exactPathMap = new Map<string, string>();
+  for (const item of rawNodes) {
+    const cssName = normalizeTokenName(item.rawName);
+    exactPathMap.set(item.exactPath, cssName);
+    if (item.isGroupRoot) {
+      // W3C DTCG allows referencing a group's $root via either {group.$root} or {group}
+      exactPathMap.set(item.rawName, cssName);
+    }
+  }
+
+  for (const item of rawNodes) {
+    const formatted = formatDtcgValue(item.rawValue, item.tokenType, item.exactPath, exactPathMap);
+    entries.push({ rawName: item.rawName, value: formatted });
+
+    if (item.tokenType === "fontFamily" || FONT_KEY_HINT.test(item.rawName)) {
+      for (const family of extractFamiliesFromFontValue(formatted)) {
+        fontFamilies.add(family);
+      }
     }
   }
 }
@@ -379,48 +459,14 @@ function validateNormalizedAliasGraph(
   label: string,
   allowExternalBase?: Readonly<Record<string, string>>,
 ): void {
-  const combined: Record<string, string> = { ...(allowExternalBase ?? {}), ...tokens };
-
-  const extractRefs = (val: string): string[] => {
-    const refs: string[] = [];
-    for (const match of val.matchAll(/var\(\s*(--[a-z][\w-]*)\s*(,|\))/g)) {
-      if (match[1] !== undefined && match[2] === ")") {
-        refs.push(match[1]);
-      }
-    }
-    return refs;
-  };
-
-  for (const [name, value] of Object.entries(tokens)) {
-    for (const ref of extractRefs(value)) {
-      if (!(ref in combined)) {
-        throw new Error(`Unresolved ${label} alias ${ref} referenced by ${name}`);
-      }
-    }
+  const scopeMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(allowExternalBase ?? {})) {
+    scopeMap.set(k, v);
   }
-
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const dfs = (node: string, stack: string[]) => {
-    if (visited.has(node)) return;
-    if (visiting.has(node)) {
-      const start = stack.indexOf(node);
-      throw new Error(`Cyclic ${label} alias detected: ${[...stack.slice(start), node].join(" -> ")}`);
-    }
-    visiting.add(node);
-    const val = combined[node];
-    if (val !== undefined) {
-      for (const ref of extractRefs(val)) {
-        if (ref in combined) dfs(ref, [...stack, node]);
-      }
-    }
-    visiting.delete(node);
-    visited.add(node);
-  };
-
-  for (const key of Object.keys(tokens)) {
-    dfs(key, []);
+  for (const [k, v] of Object.entries(tokens)) {
+    scopeMap.set(k, v);
   }
+  validateCssTokenReferences(scopeMap, label);
 }
 
 function normalizeModeSlug(name: string): string {
@@ -530,7 +576,11 @@ export function parseFigmaPayloadToIR(
 
     for (const variable of Object.values(variables)) {
       const collection = variableCollections[variable.variableCollectionId];
-      if (collection === undefined) continue;
+      if (collection === undefined) {
+        throw new Error(
+          `Figma variable "${variable.name}" references missing collection "${variable.variableCollectionId}"`,
+        );
+      }
 
       const selectedDefaultMode =
         requestedMode !== undefined
@@ -540,7 +590,9 @@ export function parseFigmaPayloadToIR(
           : (collection.modes.find((m) => m.modeId === collection.defaultModeId) ??
             collection.modes[0]);
 
-      if (selectedDefaultMode === undefined) continue;
+      if (selectedDefaultMode === undefined) {
+        throw new Error(`Figma collection "${collection.name}" defines no modes`);
+      }
 
       const defaultRaw = variable.valuesByMode[selectedDefaultMode.modeId];
       if (defaultRaw !== undefined) {
@@ -631,7 +683,7 @@ export function parseFigmaPayloadToIR(
   if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
     const entries: RawTokenEntry[] = [];
     const fontFamilies = new Set<string>();
-    collectDtcgTokens(payload as Record<string, unknown>, [], undefined, entries, fontFamilies);
+    collectDtcgTokens(payload as Record<string, unknown>, entries, fontFamilies);
 
     if (entries.length === 0) {
       throw new Error("No W3C DTCG tokens ($value) or Figma variables found in input JSON");

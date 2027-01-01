@@ -371,6 +371,50 @@ describe("design system staged atomic emitter", () => {
       expect(readFileSync(path.join(dir, "design-system/components/tag/description.md"), "utf8")).toContain(
         "@next/ui",
       );
+
+      // 4. Rejects pruning hand-authored bundles, rejects malformed managed markers, catches dark-only :root refs, and handles comma-containing private patterns
+      const customDir = path.join(dir, "design-system/components/hand-crafted");
+      mkdirSync(customDir, { recursive: true });
+      writeFileSync(path.join(customDir, "spec.yaml"), "title: Hand Crafted\nanatomy:\n  root:\n    type: container\ndefault:\n  layout: [root]\n  elements:\n    root:\n      styles: {}\n");
+      writeFileSync(path.join(customDir, "guidelines.yaml"), "meta:\n  concern: hand-crafted\n  status: proposed\nbehavior:\n  - statement: Keep.\n    level: should\n");
+      writeFileSync(path.join(customDir, "description.md"), "# Hand Crafted\n\nCustom.\n");
+      expect(() =>
+        planDesignSystemEmit(
+          dir,
+          { ...sampleConnectedIR, components: [{ slug: "tag", title: "Tag", importPath: "@next/ui", exportName: "Tag" }] },
+          { pruneOrphans: true },
+        ),
+      ).toThrow(/hand-authored/);
+      rmSync(customDir, { recursive: true, force: true });
+
+      // Dark-only variable cannot satisfy :root alias; cycle through fallback is rejected
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          tokens: { "--broken-root": "var(--dark-only)" },
+          modes: { dark: { "--dark-only": "#111111" } },
+          components: [],
+        }),
+      ).toThrow(/Unresolved CSS variable reference --dark-only/);
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          tokens: { "--cyc-a": "var(--cyc-b, red)", "--cyc-b": "var(--cyc-a)" },
+          modes: undefined,
+          components: [],
+        }),
+      ).toThrow(/Cyclic CSS variable reference/);
+
+      // Missing closing marker rejects instead of appending a duplicate managed block
+      writeFileSync(path.join(dir, "tokens.css"), `/* design-system:managed:start */\n:root { --a: #111; }\n`);
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          tokens: { "--brand-ink": "#1a2428" },
+          modes: undefined,
+          components: [],
+        }),
+      ).toThrow(/Malformed managed markers/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

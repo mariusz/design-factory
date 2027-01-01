@@ -7,19 +7,23 @@ const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
 const SENSITIVE_QUERY_PARAM_PATTERN =
   /^(?:token|access[_-]?token|id[_-]?token|refresh[_-]?token|key|api[_-]?key|secret|client[_-]?secret|auth|authorization|password|passwd|pwd|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|jwt|bearer|credential|session|session[_-]?id|sas|private[_-]?key)$/i;
 
-const ABSOLUTE_ASSET_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi;
+const ABSOLUTE_ASSET_URL_PATTERN = /(?:https?|file):\/\/[^\s"'<>)]+/gi;
+const LOCAL_PATH_ASSET_PATTERN = /^(?:file:\/\/|[a-zA-Z]:[\\/]|\\\\)/i;
 const RELATIVE_ASSET_REF_PATTERNS: readonly RegExp[] = [
-  /url\(\s*['"]?([^)'"\s]+)['"]?\s*\)/gi,
-  /\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi,
-  /\bsrcset\s*=\s*["']([^"']+)["']/gi,
-  /\]\(\s*<?([^)\s>]+)>?/gi,
+  /url\(\s*"([^"]+)"\s*\)/gi,
+  /url\(\s*'([^']+)'\s*\)/gi,
+  /url\(\s*([^)'"\s]+)\s*\)/gi,
+  /\b(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi,
+  /\bsrcset\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
+  /\]\(\s*<([^>\r\n]+)>/gi,
+  /\]\(\s*([^)\s<>]+)/gi,
 ];
 
 function decodeHtmlUrlEntities(raw: string): string {
   return raw
-    .replace(/&amp;|&#38;|&#x26;/gi, "&")
-    .replace(/&#61;|&#x3d;/gi, "=")
-    .replace(/&#63;|&#x3f;/gi, "?");
+    .replace(/&amp;|&#0*38;|&#x0*26;/gi, "&")
+    .replace(/&#0*61;|&#x0*3d;/gi, "=")
+    .replace(/&#0*63;|&#x0*3f;/gi, "?");
 }
 
 function safeDecodeUriComponent(raw: string): string {
@@ -34,6 +38,10 @@ function inspectAssetCandidate(rawCandidate: string): string | null {
   const cleaned = decodeHtmlUrlEntities(rawCandidate.trim()).replace(/[;,]+$/, "");
   if (cleaned.length === 0 || cleaned.startsWith("data:") || cleaned.startsWith("#")) {
     return null;
+  }
+
+  if (LOCAL_PATH_ASSET_PATTERN.test(cleaned)) {
+    return "local filesystem asset path";
   }
 
   if (/^https?:\/\/[^/\s"'<>)]*@/i.test(cleaned)) {
@@ -77,7 +85,7 @@ export function validateAssetUrls(text: string): string | null {
 
   for (const pattern of RELATIVE_ASSET_REF_PATTERNS) {
     for (const match of text.matchAll(pattern)) {
-      const captured = match[1];
+      const captured = match[1] ?? match[2] ?? match[3];
       if (captured === undefined) continue;
       // srcset may contain comma-separated "url descriptor" entries
       const candidates = pattern.source.includes("srcset")
@@ -125,23 +133,68 @@ export function extractReferencedCssTokens(css: string): Set<string> {
 }
 
 function stripNestedBlocks(body: string): string {
-  let out = "";
+  const out: string[] = [];
+  let current = "";
   let depth = 0;
+  let quote: '"' | "'" | null = null;
+  let parenDepth = 0;
+
   for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i];
-    if (ch === "{") {
-      depth += 1;
+    const ch = body[i] ?? "";
+    if (quote !== null) {
+      if (depth === 0) current += ch;
+      if (ch === "\\" && i + 1 < body.length) {
+        i += 1;
+        if (depth === 0) current += body[i] ?? "";
+      } else if (ch === quote) {
+        quote = null;
+      }
       continue;
     }
-    if (ch === "}") {
-      depth = Math.max(0, depth - 1);
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      if (depth === 0) current += ch;
       continue;
     }
+
     if (depth === 0) {
-      out += ch;
+      if (ch === "(") {
+        parenDepth += 1;
+        current += ch;
+        continue;
+      }
+      if (ch === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+        current += ch;
+        continue;
+      }
+      if (ch === "{") {
+        // Discard nested selector prelude and enter nested block
+        current = "";
+        parenDepth = 0;
+        depth = 1;
+        continue;
+      }
+      if (ch === ";" && parenDepth === 0) {
+        out.push(`${current};`);
+        current = "";
+        continue;
+      }
+      current += ch;
+    } else {
+      if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth -= 1;
+      }
     }
   }
-  return out;
+
+  if (current.trim().length > 0) {
+    out.push(current);
+  }
+  return out.join("\n");
 }
 
 function collectTopLevelRootBodies(css: string, rootBodies: string[]): void {
@@ -361,4 +414,118 @@ export function normalizeTokenEntries(
   }
 
   return { tokens, errors };
+}
+
+function parseTopLevelVarCalls(expr: string): { readonly name: string; readonly fallback?: string }[] {
+  const results: { readonly name: string; readonly fallback?: string }[] = [];
+  const lower = expr.toLowerCase();
+  let i = 0;
+
+  while (i < expr.length) {
+    const idx = lower.indexOf("var(", i);
+    if (idx === -1) break;
+    let cursor = idx + 4;
+    let depth = 1;
+    let quote: '"' | "'" | null = null;
+    let commaIdx = -1;
+
+    while (cursor < expr.length && depth > 0) {
+      const ch = expr[cursor] ?? "";
+      if (quote !== null) {
+        if (ch === "\\" && cursor + 1 < expr.length) {
+          cursor += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        cursor += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) break;
+      } else if (ch === "," && depth === 1 && commaIdx === -1) {
+        commaIdx = cursor;
+      }
+      cursor += 1;
+    }
+
+    if (depth === 0) {
+      const rawName = (commaIdx === -1 ? expr.slice(idx + 4, cursor) : expr.slice(idx + 4, commaIdx)).trim();
+      const fallback = commaIdx === -1 ? undefined : expr.slice(commaIdx + 1, cursor).trim();
+      if (TOKEN_NAME_PATTERN.test(rawName)) {
+        results.push({ name: rawName, ...(fallback !== undefined ? { fallback } : {}) });
+      }
+      i = cursor + 1;
+    } else {
+      i = idx + 4;
+    }
+  }
+
+  return results;
+}
+
+function extractAllVarNames(expr: string): string[] {
+  const names: string[] = [];
+  for (const match of expr.matchAll(/var\(\s*(--[a-z][\w-]*)\b/g)) {
+    if (match[1] !== undefined) names.push(match[1]);
+  }
+  return names;
+}
+
+/**
+ * Validates CSS custom property references in a single theme scope:
+ * - Unresolved refs fail unless a fallback is present, in which case only the used fallback is checked.
+ * - Cycle detection follows CSS Variables Level 1 §3 by including all var() edges (even with fallbacks).
+ */
+export function validateCssTokenReferences(
+  scopeMap: ReadonlyMap<string, string>,
+  label: string,
+): void {
+  const checkResolution = (owner: string, expr: string) => {
+    for (const call of parseTopLevelVarCalls(expr)) {
+      if (scopeMap.has(call.name)) {
+        continue;
+      }
+      if (call.fallback !== undefined) {
+        checkResolution(owner, call.fallback);
+        continue;
+      }
+      throw new Error(`Unresolved CSS variable reference ${call.name} in ${label} token ${owner}`);
+    }
+  };
+
+  for (const [name, value] of scopeMap) {
+    checkResolution(name, value);
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const dfs = (node: string, stack: string[]) => {
+    if (visited.has(node)) return;
+    if (visiting.has(node)) {
+      const cycleStart = stack.indexOf(node);
+      throw new Error(
+        `Cyclic CSS variable reference in ${label}: ${[...stack.slice(cycleStart), node].join(" -> ")}`,
+      );
+    }
+    visiting.add(node);
+    const val = scopeMap.get(node);
+    if (val !== undefined) {
+      for (const ref of extractAllVarNames(val)) {
+        if (scopeMap.has(ref)) {
+          dfs(ref, [...stack, node]);
+        }
+      }
+    }
+    visiting.delete(node);
+    visited.add(node);
+  };
+
+  for (const key of scopeMap.keys()) {
+    dfs(key, []);
+  }
 }

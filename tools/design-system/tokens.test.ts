@@ -119,5 +119,26 @@ describe("design system token utilities", () => {
     const parsedData = extractRootTokenMap(dataUriCss);
     expect(parsedData.get("--icon")).toContain(";utf8,");
     expect(validateTokenValue(parsedData.get("--icon") ?? "")).toMatch(/semicolon/);
+
+    // Round 6: parens/spaces in quoted CSS url(), unquoted HTML attrs, leading-zero entities, file:// paths, nested CSS next token
+    expect(
+      validateAssetUrls(`background: url("https://cdn.example/hero(2).png?sig=REDACTED");`),
+    ).toMatch(/sig/);
+    expect(
+      validateAssetUrls(`background: url("/brand assets/bg.png?access_token=secret123");`),
+    ).toMatch(/access_token/);
+    expect(validateAssetUrls(`<img src=/assets/logo.png?token=secret123>`)).toMatch(/token/);
+    expect(
+      validateAssetUrls(`<img src="https://cdn.example/a.png?w=1&#038;sig=abc" />`),
+    ).toMatch(/sig/);
+    expect(validateAssetUrls(`background: url("file:///Users/alice/brand/logo.svg");`)).toMatch(
+      /local filesystem/,
+    );
+    expect(validateAssetUrls(`background: url("/assets/logo.svg");`)).toBeNull();
+
+    const nestedWithTrailingRoot = `:root { --a: #111; &.dark { --a: #000; } --b: #222; }`;
+    const nestedMap = extractRootTokenMap(nestedWithTrailingRoot);
+    expect(nestedMap.get("--a")).toBe("#111");
+    expect(nestedMap.get("--b")).toBe("#222");
   });
 });
