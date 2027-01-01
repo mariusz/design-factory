@@ -227,6 +227,9 @@ export const designSystemSourceSchema = z
     tokens: sourceProvenanceSchema.optional(),
     components: sourceProvenanceSchema.optional(),
     library: libraryBindingSchema.optional(),
+    managedTokenRefs: z
+      .record(z.string().regex(COMPONENT_SLUG_PATTERN), z.array(z.string().trim().min(1)))
+      .optional(),
   })
   .strict()
   .superRefine((value, ctx) => {

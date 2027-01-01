@@ -1,5 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -7,19 +6,15 @@ import { describe, expect, it } from "vitest";
 import { frameLintFindings, loadFrameLintSources } from "../../canvas/frame-lint.ts";
 import { validateDesignSystemComponents } from "../components.ts";
 import { applyDesignSystemEmit } from "../emit.ts";
-import { loadFigmaDesignSystem } from "./figma.ts";
+import { createSkeletonWorkspace } from "../test-skeleton.ts";
+import { loadFigmaDesignSystem, parseFigmaPayloadToIR } from "./figma.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const dtcgFixture = path.join(root, "tools/design-system/fixtures/figma/dtcg-tokens.json");
 const variablesFixture = path.join(root, "tools/design-system/fixtures/figma/variables-api.json");
 
 function copyRepo(prefix: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => !source.includes(`${path.sep}node_modules`) && !source.includes(`${path.sep}.git`),
-  });
-  return dir;
+  return createSkeletonWorkspace(prefix);
 }
 
 describe("Figma design system adapter", () => {
@@ -100,5 +95,101 @@ describe("Figma design system adapter", () => {
       fetchImpl: mock200,
     });
     expect(liveIr.source.tokens?.ref).toBe("figma-file:abc123");
+  });
+
+  it("handles DTCG $root aliases vs sibling root, canonical IR source provenance, secondary mode fonts, and duplicate mode slugs", () => {
+    const dtcg = parseFigmaPayloadToIR(
+      {
+        color: {
+          brand: {
+            $root: { $type: "color", $value: "#1d4ed8" },
+            root: { $type: "color", $value: "#1e3a8a" },
+          },
+          action: {
+            primary: { $type: "color", $value: "{color.brand.$root}" },
+            deep: { $type: "color", $value: "{color.brand.root}" },
+          },
+          accent: {
+            $type: "color",
+            $value: { colorSpace: "oklch", components: [0.62, "none", 240], alpha: 0.8 },
+          },
+        },
+      },
+      { ref: "dtcg.json" },
+    );
+
+    expect(dtcg.tokens["--color-brand"]).toBe("#1d4ed8");
+    expect(dtcg.tokens["--color-brand-root"]).toBe("#1e3a8a");
+    expect(dtcg.tokens["--color-action-primary"]).toBe("var(--color-brand)");
+    expect(dtcg.tokens["--color-action-deep"]).toBe("var(--color-brand-root)");
+    expect(dtcg.tokens["--color-accent"]).toBe("oklch(0.62 none 240 / 0.8)");
+
+    // Canonical IR with source: {} records the input ref for tokens
+    const canonical = parseFigmaPayloadToIR(
+      {
+        schemaVersion: "1",
+        mode: "imported",
+        source: {},
+        tokens: { "--brand-ink": "#111827" },
+        typeFamilies: [],
+        components: [],
+      },
+      { ref: "figma-mcp.json" },
+    );
+    expect(canonical.source.tokens).toEqual({ kind: "figma", ref: "figma-mcp.json" });
+
+    // Secondary mode fonts are collected into typeFamilies
+    const multiMode = parseFigmaPayloadToIR({
+      meta: {
+        variableCollections: {
+          col1: {
+            name: "Typography",
+            defaultModeId: "m1",
+            modes: [
+              { modeId: "m1", name: "Default" },
+              { modeId: "m2", name: "JP" },
+            ],
+          },
+        },
+        variables: {
+          v1: {
+            name: "font/family/body",
+            resolvedType: "STRING",
+            variableCollectionId: "col1",
+            valuesByMode: {
+              m1: "IBM Plex Sans, sans-serif",
+              m2: "Noto Sans JP, sans-serif",
+            },
+          },
+        },
+      },
+    });
+    expect(multiMode.typeFamilies).toEqual(["IBM Plex Sans", "Noto Sans JP"]);
+
+    // Duplicate mode slugs within the same collection are rejected
+    expect(() =>
+      parseFigmaPayloadToIR({
+        meta: {
+          variableCollections: {
+            col1: {
+              name: "Theme",
+              defaultModeId: "m1",
+              modes: [
+                { modeId: "m1", name: "Dark" },
+                { modeId: "m2", name: "Dark!" },
+              ],
+            },
+          },
+          variables: {
+            v1: {
+              name: "color/bg",
+              resolvedType: "COLOR",
+              variableCollectionId: "col1",
+              valuesByMode: { m1: { r: 0, g: 0, b: 0 }, m2: { r: 1, g: 1, b: 1 } },
+            },
+          },
+        },
+      }),
+    ).toThrow(/Duplicate Figma mode slug/);
   });
 });

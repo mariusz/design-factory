@@ -1,5 +1,7 @@
-import { lookup } from "node:dns/promises";
+import { lookup as dnsLookupCallback } from "node:dns";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
@@ -76,6 +78,115 @@ function isPrivateOrReservedHost(hostname: string): boolean {
 function isLocalDevHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   return lower === "localhost" || lower === "127.0.0.1" || lower === "::1";
+}
+
+function fetchBoundedJsonWithPinnedLookup(
+  urlString: string,
+  authHeader: string | undefined,
+  allowLocalDev: boolean,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlString);
+    const transport = parsed.protocol === "https:" ? https : http;
+    const signal = AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS);
+
+    const validatedLookup: NonNullable<http.RequestOptions["lookup"]> = (
+      hostname,
+      lookupOptions,
+      callback,
+    ) => {
+      dnsLookupCallback(hostname, { ...lookupOptions, all: true }, (err, addresses) => {
+        if (err !== null) {
+          callback(err, "", 4);
+          return;
+        }
+        const list = Array.isArray(addresses) ? addresses : [];
+        if (list.length === 0) {
+          callback(new Error(`DNS lookup returned no addresses for "${hostname}"`), "", 4);
+          return;
+        }
+        for (const entry of list) {
+          const isLoopback = entry.address === "127.0.0.1" || entry.address === "::1";
+          if ((!allowLocalDev && isLoopback) || isPrivateOrReservedHost(entry.address)) {
+            callback(
+              new Error(
+                `Refusing Storybook URL "${urlString}" because "${hostname}" resolves to a private or loopback address.`,
+              ),
+              "",
+              4,
+            );
+            return;
+          }
+        }
+        const first = list[0];
+        if (lookupOptions.all) {
+          (callback as (e: NodeJS.ErrnoException | null, a: typeof list) => void)(null, list);
+        } else if (first !== undefined) {
+          callback(null, first.address, first.family);
+        }
+      });
+    };
+
+    const req = transport.request(
+      parsed,
+      {
+        method: "GET",
+        signal,
+        lookup: validatedLookup,
+        headers: authHeader !== undefined ? { Authorization: authHeader } : {},
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          reject(new Error(`Refusing redirect (HTTP ${status}) when fetching Storybook manifest`));
+          return;
+        }
+
+        const contentLength = res.headers["content-length"];
+        if (contentLength !== undefined && Number(contentLength) > MAX_REMOTE_MANIFEST_BYTES) {
+          res.destroy();
+          reject(
+            new Error(`Storybook manifest exceeds maximum allowed size (${MAX_REMOTE_MANIFEST_BYTES} bytes)`),
+          );
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer) => {
+          total += chunk.byteLength;
+          if (total > MAX_REMOTE_MANIFEST_BYTES) {
+            res.destroy();
+            reject(
+              new Error(`Storybook manifest exceeds maximum allowed size (${MAX_REMOTE_MANIFEST_BYTES} bytes)`),
+            );
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          if (status === 404) {
+            resolve({ status, body: null });
+            return;
+          }
+          if (status < 200 || status >= 300) {
+            resolve({ status, body: null });
+            return;
+          }
+          try {
+            resolve({ status, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+          } catch (parseErr) {
+            reject(parseErr);
+          }
+        });
+        res.on("error", reject);
+      },
+    );
+
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 async function readBoundedManifestResponse(response: Response): Promise<unknown> {
@@ -324,20 +435,7 @@ export async function loadStorybookDesignSystem(
       );
     }
 
-    // Resolve DNS when performing a real network fetch so private A/AAAA records cannot bypass host checks
-    if (options.fetchImpl === undefined && !isLocalDevHost(rawParsed.hostname) && isIP(rawParsed.hostname.replace(/^\[|\]$/g, "")) === 0) {
-      const records = await lookup(rawParsed.hostname, { all: true });
-      for (const record of records) {
-        if (record.address === "127.0.0.1" || record.address === "::1" || isPrivateOrReservedHost(record.address)) {
-          throw new Error(
-            `Refusing Storybook URL "${cleanBase}" because "${rawParsed.hostname}" resolves to a private or loopback address.`,
-          );
-        }
-      }
-    }
-
     componentRef = cleanBase;
-    const fetchFn = options.fetchImpl ?? fetch;
     const env = options.env ?? process.env;
     const rawAuth =
       env.STORYBOOK_AUTH_HEADER?.trim() ||
@@ -361,32 +459,65 @@ export async function loadStorybookDesignSystem(
       return parsed.toString();
     };
 
-    const fetchManifest = async (fileName: "index.json" | "stories.json") => {
-      try {
-        return await fetchFn(buildManifestUrl(fileName), {
-          redirect: "error",
-          signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS),
-          ...(authHeader !== undefined ? { headers: { Authorization: authHeader } } : {}),
-        });
-      } catch {
+    if (options.fetchImpl !== undefined) {
+      const fetchFn = options.fetchImpl;
+      const fetchManifest = async (fileName: "index.json" | "stories.json") => {
+        try {
+          return await fetchFn(buildManifestUrl(fileName), {
+            redirect: "error",
+            signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS),
+            ...(authHeader !== undefined ? { headers: { Authorization: authHeader } } : {}),
+          });
+        } catch {
+          throw new Error(
+            `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+          );
+        }
+      };
+
+      let response = await fetchManifest("index.json");
+      if (response.status === 404) {
+        response = await fetchManifest("stories.json");
+      }
+
+      if (!response.ok) {
         throw new Error(
-          `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+          `Failed to fetch Storybook manifest from ${cleanBase} (HTTP ${response.status}). Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
         );
       }
-    };
 
-    let response = await fetchManifest("index.json");
-    if (response.status === 404) {
-      response = await fetchManifest("stories.json");
+      rawManifest = await readBoundedManifestResponse(response);
+    } else {
+      const allowLocalDev = isLocalDevHost(rawParsed.hostname);
+      const fetchPinned = async (fileName: "index.json" | "stories.json") => {
+        try {
+          return await fetchBoundedJsonWithPinnedLookup(
+            buildManifestUrl(fileName),
+            authHeader,
+            allowLocalDev,
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message.includes("private or loopback") || message.includes("Refusing redirect")) {
+            throw error;
+          }
+          throw new Error(
+            `Network error fetching Storybook manifest from ${cleanBase}. Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+          );
+        }
+      };
+
+      let result = await fetchPinned("index.json");
+      if (result.status === 404) {
+        result = await fetchPinned("stories.json");
+      }
+      if (result.status < 200 || result.status >= 300) {
+        throw new Error(
+          `Failed to fetch Storybook manifest from ${cleanBase} (HTTP ${result.status}). Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
+        );
+      }
+      rawManifest = result.body;
     }
-
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch Storybook manifest from ${cleanBase} (HTTP ${response.status}). Run "npx storybook index" locally and pass --storybook-dir <dir> instead.`,
-      );
-    }
-
-    rawManifest = await readBoundedManifestResponse(response);
   } else {
     throw new Error("Storybook source requires either --storybook-dir <dir> or --storybook-url <url>");
   }

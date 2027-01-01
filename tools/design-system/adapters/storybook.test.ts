@@ -1,23 +1,18 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { validateDesignSystemComponents } from "../components.ts";
 import { applyDesignSystemEmit } from "../emit.ts";
+import { createSkeletonWorkspace } from "../test-skeleton.ts";
 import { loadStorybookDesignSystem } from "./storybook.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const sbFixtureDir = path.join(root, "tools/design-system/fixtures/storybook");
 
 function copyRepo(prefix: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => !source.includes(`${path.sep}node_modules`) && !source.includes(`${path.sep}.git`),
-  });
-  return dir;
+  return createSkeletonWorkspace(prefix);
 }
 
 describe("Storybook design system adapter", () => {

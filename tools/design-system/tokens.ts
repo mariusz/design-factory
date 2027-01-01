@@ -8,6 +8,46 @@ const TOKEN_DEF_GLOBAL = /(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;{}]+?)(?:\s*;|\s*(
 
 const TOKEN_REF_GLOBAL = /var\(\s*(--[a-z][\w-]*)\b/g;
 
+const SENSITIVE_QUERY_PARAM_PATTERN =
+  /^(?:token|access[_-]?token|id[_-]?token|refresh[_-]?token|key|api[_-]?key|secret|client[_-]?secret|auth|authorization|password|passwd|pwd|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|jwt|bearer|credential|session|session[_-]?id|sas|private[_-]?key)$/i;
+
+const ASSET_URL_PATTERN = /https?:\/\/[^\s"'<>)]+/gi;
+
+export function validateAssetUrls(text: string): string | null {
+  for (const match of text.matchAll(ASSET_URL_PATTERN)) {
+    const rawUrl = match[0];
+    if (rawUrl === undefined) continue;
+    const cleaned = rawUrl.replace(/[;,]+$/, "");
+
+    if (/^https?:\/\/[^/\s"'<>)]*@/i.test(cleaned)) {
+      return "credential-bearing URL userinfo";
+    }
+
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.username !== "" || parsed.password !== "") {
+        return "credential-bearing URL userinfo";
+      }
+      for (const key of parsed.searchParams.keys()) {
+        if (SENSITIVE_QUERY_PARAM_PATTERN.test(key)) {
+          return `sensitive query parameter "${key}" in asset URL`;
+        }
+      }
+    } catch {
+      const queryPart = cleaned.split("?")[1]?.split("#")[0];
+      if (queryPart !== undefined) {
+        for (const pair of queryPart.split("&")) {
+          const key = decodeURIComponent(pair.split("=")[0] ?? "");
+          if (SENSITIVE_QUERY_PARAM_PATTERN.test(key)) {
+            return `sensitive query parameter "${key}" in asset URL`;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 const UNSAFE_TOKEN_VALUE_PATTERNS: readonly { readonly pattern: RegExp; readonly label: string }[] = [
   { pattern: /\0/, label: "NUL byte" },
   { pattern: /[\r\n]/, label: "newline" },
@@ -15,11 +55,6 @@ const UNSAFE_TOKEN_VALUE_PATTERNS: readonly { readonly pattern: RegExp; readonly
   { pattern: /[{}]/, label: "CSS brace" },
   { pattern: /\/\*|\*\//, label: "CSS comment delimiter" },
   { pattern: /@import\b/i, label: "@import directive" },
-  { pattern: /url\(\s*['"]?https?:\/\/[^)'"\s]*@/i, label: "credential-bearing url()" },
-  {
-    pattern: /url\(\s*['"]?https?:\/\/[^)'"\s]*[?&](?:token|key|api_?key|secret|auth|password)=/i,
-    label: "sensitive query parameter in url()",
-  },
 ];
 
 export function stripCssComments(css: string): string {
@@ -175,6 +210,11 @@ export function validateTokenValue(value: string): string | null {
     if (check.pattern.test(trimmed)) {
       return `token value contains disallowed ${check.label}`;
     }
+  }
+
+  const assetError = validateAssetUrls(trimmed);
+  if (assetError !== null) {
+    return `token value contains disallowed ${assetError}`;
   }
 
   return null;

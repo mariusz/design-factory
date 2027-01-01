@@ -1,55 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { validateDesignSystemComponents } from "./components.ts";
 import { applyDesignSystemEmit, planDesignSystemEmit } from "./emit.ts";
 import type { DesignSystemIR } from "./ir.ts";
 import { loadDesignSystemSource } from "./source.ts";
-
-const root = fileURLToPath(new URL("../..", import.meta.url));
+import { createSkeletonWorkspace } from "./test-skeleton.ts";
 
 function copyRepo(prefix: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  mkdirSync(path.join(dir, "skills/unslop-ui"), { recursive: true });
-  mkdirSync(path.join(dir, "design-system/components/button"), { recursive: true });
-  mkdirSync(path.join(dir, "design-system/components/data-table"), { recursive: true });
-  writeFileSync(
-    path.join(dir, "skills/unslop-ui/SKILL.md"),
-    readFileSync(path.join(root, "skills/unslop-ui/SKILL.md"), "utf8"),
-  );
-  writeFileSync(
-    path.join(dir, "tokens.css"),
-    `:root {\n  --surface: #e7eef0;\n  --foreground: #1a2428;\n  --accent: #1f6f6a;\n}\n`,
-  );
-  writeFileSync(
-    path.join(dir, "DESIGN.md"),
-    `# Design system\n\n## Allowed type families\n\n- Public Sans\n- sans-serif\n\n## Guardrails\n\n- Never use pure #000000 or #ffffff. Paint grounds with semantic tokens.\n`,
-  );
-  writeFileSync(
-    path.join(dir, "design-system/README.md"),
-    `# Base design system\n\n| Component | Folder | Category |\n| --- | --- | --- |\n| Button | [\`components/button/\`](components/button/description.md) | action |\n| Data table | [\`components/data-table/\`](components/data-table/description.md) | data-display |\n`,
-  );
-  for (const [slug, title] of [
-    ["button", "Button"],
-    ["data-table", "Data Table"],
-  ] as const) {
-    const base = path.join(dir, "design-system/components", slug);
-    writeFileSync(
-      path.join(base, "spec.yaml"),
-      `title: ${title}\nanatomy:\n  root:\n    type: container\ndefault:\n  layout:\n    - root\n  elements:\n    root:\n      styles:\n        backgroundColor:\n          $token: --surface\n          $type: color\n`,
-    );
-    writeFileSync(
-      path.join(base, "guidelines.yaml"),
-      `meta:\n  concern: ${slug}\n  status: ratified\nbehavior:\n  - statement: "Use ${title} consistently."\n    level: should\n`,
-    );
-    writeFileSync(path.join(base, "description.md"), `# ${title}\n\nSkeleton ${title}.\n`);
-    writeFileSync(path.join(base, "component.html"), `<div class="ds-${slug}">${title}</div>\n`);
-    writeFileSync(path.join(base, "component.css"), `.ds-${slug} { color: var(--foreground); }\n`);
-  }
-  return dir;
+  return createSkeletonWorkspace(prefix);
 }
 
 const sampleConnectedIR: DesignSystemIR = {
@@ -228,6 +188,104 @@ describe("design system staged atomic emitter", () => {
       expect(result.findings.join("\n")).toMatch(/private pattern/);
       expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(beforeTokens);
       expect(existsSync(path.join(dir, "design-system/components/secret-card"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to delete custom component HTML/CSS on connected import, rejects credentialed asset URLs, preserves custom guardrails, reconciles removed tokenRefs, and accepts 2px spacing tokens", () => {
+    const dir = copyRepo("ds-emit-hardening-");
+    try {
+      // 1. Custom component collision must refuse deletion in connected mode
+      const photoDir = path.join(dir, "design-system/components/photo");
+      mkdirSync(photoDir, { recursive: true });
+      writeFileSync(path.join(photoDir, "component.html"), `<figure class="custom-photo"></figure>\n`);
+      writeFileSync(path.join(photoDir, "component.css"), `.custom-photo { color: var(--foreground); }\n`);
+
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          components: [{ slug: "photo", title: "Photo", importPath: "@acme/ui", exportName: "Photo" }],
+        }),
+      ).toThrow(/Refusing to delete custom implementation file/);
+      rmSync(photoDir, { recursive: true, force: true });
+
+      // 2. Credentialed asset URLs in tokens, HTML, or CSS are rejected before staging
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          ...sampleConnectedIR,
+          tokens: { "--bg-img": "url('https://cdn.example.com/a.png?access_token=secret123')" },
+        }),
+      ).toThrow(/access_token/);
+      expect(() =>
+        planDesignSystemEmit(dir, {
+          schemaVersion: "1",
+          mode: "imported",
+          source: { components: { kind: "figma", ref: "spec.json" } },
+          tokens: {},
+          typeFamilies: [],
+          components: [
+            {
+              slug: "banner",
+              title: "Banner",
+              html: `<img src="https://cdn.example.com/img.png?X-Amz-Signature=deadbeef" alt="Banner" />`,
+            },
+          ],
+        }),
+      ).toThrow(/X-Amz-Signature/);
+
+      // 3. Custom guardrail line is preserved untouched and reported as a conflict
+      writeFileSync(
+        path.join(dir, "DESIGN.md"),
+        `# Design system\n\n## Guardrails\n\n- Never use pure #000000; keep contrast >= 4.5:1 and hit targets >= 44px.\n`,
+      );
+      const customGuardrailPlan = planDesignSystemEmit(dir, {
+        ...sampleConnectedIR,
+        tokens: { "--acme-ink": "#000000", "--spacing-xs": "2px" },
+        components: [],
+      });
+      expect(customGuardrailPlan.conflicts.join("\n")).toMatch(/left untouched/);
+      expect(customGuardrailPlan.writes.get("DESIGN.md") ?? readFileSync(path.join(dir, "DESIGN.md"), "utf8")).toContain(
+        "hit targets >= 44px",
+      );
+
+      // 4. Importing a 2px spacing token passes staged validation against retained skeleton components
+      const spacingResult = applyDesignSystemEmit(dir, {
+        schemaVersion: "1",
+        mode: "imported",
+        source: { tokens: { kind: "figma", ref: "tokens.json" } },
+        tokens: { "--spacing-xs": "2px", "--custom-brand": "#1f6f6a" },
+        typeFamilies: [],
+        components: [
+          {
+            slug: "card-box",
+            title: "Card Box",
+            tokenRefs: { backgroundColor: { token: "--custom-brand", type: "color" } },
+          },
+        ],
+      });
+      expect(spacingResult.findings).toEqual([]);
+      expect(spacingResult.applied).toBe(true);
+
+      // 5. Refreshing with tokenRefs: {} removes previously managed token binding
+      const refreshResult = applyDesignSystemEmit(dir, {
+        schemaVersion: "1",
+        mode: "imported",
+        source: { tokens: { kind: "figma", ref: "tokens-v2.json" } },
+        tokens: { "--spacing-xs": "2px" },
+        typeFamilies: [],
+        components: [
+          {
+            slug: "card-box",
+            title: "Card Box",
+            tokenRefs: {},
+          },
+        ],
+      });
+      expect(refreshResult.findings).toEqual([]);
+      expect(refreshResult.applied).toBe(true);
+      const updatedSpec = readFileSync(path.join(dir, "design-system/components/card-box/spec.yaml"), "utf8");
+      expect(updatedSpec).not.toContain("--custom-brand");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

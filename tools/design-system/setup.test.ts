@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -9,19 +8,12 @@ import { runFactoryEvals } from "../evals/factory-eval.ts";
 import { lintRepo } from "../lint.ts";
 import { validateDesignSystemComponents } from "./components.ts";
 import { loadDesignSystemSource } from "./source.ts";
+import { createSkeletonWorkspace } from "./test-skeleton.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
 function copyRepo(prefix: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) =>
-      !source.includes(`${path.sep}node_modules`) &&
-      !source.includes(`${path.sep}.git`) &&
-      !source.endsWith(`${path.sep}design-system${path.sep}source.yaml`),
-  });
-  return dir;
+  return createSkeletonWorkspace(prefix, { includeRepoShell: true });
 }
 
 function runSetup(args: string[]) {

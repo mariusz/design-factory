@@ -1,5 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -8,17 +7,13 @@ import { lintRepo } from "../../lint.ts";
 import { validateDesignSystemComponents } from "../components.ts";
 import { applyDesignSystemEmit } from "../emit.ts";
 import { loadDesignSystemSource } from "../source.ts";
+import { createSkeletonWorkspace } from "../test-skeleton.ts";
 import { loadConnectedLibraryDesignSystem } from "./library.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 function copyRepo(prefix: string) {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) => !source.includes(`${path.sep}node_modules`) && !source.includes(`${path.sep}.git`),
-  });
-  return dir;
+  return createSkeletonWorkspace(prefix, { includeLibraryFixture: true });
 }
 
 describe("Connected library design system adapter", () => {
@@ -102,6 +97,76 @@ describe("Connected library design system adapter", () => {
       expect(ir.tokens).toEqual({});
       expect(ir.source.tokens).toBeUndefined();
       expect(ir.components.map((c) => c.slug)).toEqual(["button", "status-pill"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves root + subpath exports, resolves local files and conditional CSS exports, validates subpath-only --components, and records local --tokens provenance", () => {
+    const dir = copyRepo("ds-lib-exports-");
+    try {
+      // 1. Subpath-only npm package: rejects unknown root --components, binds known subpath component
+      const subPkg = path.join(dir, "node_modules/@acme/subpaths");
+      mkdirSync(path.join(subPkg, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(subPkg, "package.json"),
+        JSON.stringify({
+          name: "@acme/subpaths",
+          version: "1.0.0",
+          exports: {
+            "./button": { types: "./dist/button.d.ts", import: "./dist/button.js" },
+            "./styles.css": { import: "./dist/theme.css", default: "./dist/theme.css" },
+          },
+        }),
+      );
+      writeFileSync(path.join(subPkg, "dist/button.d.ts"), "export declare const Button: () => void;\n");
+      writeFileSync(path.join(subPkg, "dist/button.js"), "export const Button = () => {};\n");
+      writeFileSync(path.join(subPkg, "dist/theme.css"), ":root { --acme-sub: #123456; }\n");
+
+      const subIr = loadConnectedLibraryDesignSystem({
+        root: dir,
+        packageName: "@acme/subpaths",
+        components: ["Button"],
+      });
+      expect(subIr.source.library?.components?.button?.importPath).toBe("@acme/subpaths/button");
+      expect(subIr.source.library?.stylesheet).toBe("@acme/subpaths/styles.css");
+
+      expect(() =>
+        loadConnectedLibraryDesignSystem({
+          root: dir,
+          packageName: "@acme/subpaths",
+          components: ["MissingWidget"],
+        }),
+      ).toThrow(/does not export a root entry/);
+
+      // 2. Local library resolves actual runtime files + records explicit --tokens as local provenance
+      const localUi = path.join(dir, "ui");
+      mkdirSync(path.join(localUi, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(localUi, "package.json"),
+        JSON.stringify({
+          name: "local-ui",
+          types: "./dist/index.d.ts",
+          exports: {
+            ".": { import: "./dist/index.js" },
+            "./button": { types: "./dist/button.d.ts", import: "./dist/button.js" },
+          },
+        }),
+      );
+      writeFileSync(path.join(localUi, "dist/index.d.ts"), "export declare const Card: () => void;\n");
+      writeFileSync(path.join(localUi, "dist/index.js"), "export const Card = () => {};\n");
+      writeFileSync(path.join(localUi, "dist/button.d.ts"), "export declare const Button: () => void;\n");
+      writeFileSync(path.join(localUi, "dist/button.js"), "export const Button = () => {};\n");
+      writeFileSync(path.join(dir, "custom-tokens.css"), ":root { --local-brand: #2563eb; }\n");
+
+      const localIr = loadConnectedLibraryDesignSystem({
+        root: dir,
+        libraryPath: "ui",
+        tokensPath: "custom-tokens.css",
+      });
+      expect(localIr.source.library?.components?.card?.importPath).toBe("./ui/dist/index.js");
+      expect(localIr.source.library?.components?.button?.importPath).toBe("./ui/dist/button.js");
+      expect(localIr.source.tokens).toEqual({ kind: "local", ref: "custom-tokens.css" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import { libraryBindingSchema, sourceProvenanceSchema } from "./source.ts";
-import { MODE_NAME_PATTERN, TOKEN_NAME_PATTERN, validateTokenValue } from "./tokens.ts";
+import {
+  MODE_NAME_PATTERN,
+  TOKEN_NAME_PATTERN,
+  validateAssetUrls,
+  validateTokenValue,
+} from "./tokens.ts";
 
 const COMPONENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -52,6 +57,10 @@ const safeRawHtmlSchema = z
         message: "html must not contain active script tags, event handlers, or executable URLs",
       });
     }
+    const assetError = validateAssetUrls(value);
+    if (assetError !== null) {
+      ctx.addIssue({ code: "custom", message: `html contains disallowed ${assetError}` });
+    }
   });
 
 const safeRawCssSchema = z
@@ -67,6 +76,10 @@ const safeRawCssSchema = z
         code: "custom",
         message: "css must not contain @import or legacy expression() directives",
       });
+    }
+    const assetError = validateAssetUrls(value);
+    if (assetError !== null) {
+      ctx.addIssue({ code: "custom", message: `css contains disallowed ${assetError}` });
     }
   });
 

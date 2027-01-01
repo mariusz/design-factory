@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -23,6 +24,7 @@ import {
   loadDesignSystemSource,
   SOURCE_MANIFEST_PATH,
 } from "./source.ts";
+import { validateAssetUrls } from "./tokens.ts";
 
 const CSS_START = "/* design-system:managed:start */";
 const CSS_END = "/* design-system:managed:end */";
@@ -71,6 +73,32 @@ const BUNDLE_FILE_NAMES = new Set([
   "component.html",
   "component.css",
 ]);
+
+const SKELETON_IMPL_HASHES: Readonly<Record<string, string>> = {
+  "design-system/components/badge/component.html": "7cceeb33aa7480233391b6806f0e150c7acb50ab9f9c8688830b4d2c0b4490bd",
+  "design-system/components/badge/component.css": "181c4f4d446ae6412a87ad94821c270e4d69724f6fab3168fa19062d755f2ab6",
+  "design-system/components/button/component.html": "24d46f0b7b6338eda189690ca142c6a9f24b0fa18da2e62e8b3642039c48e23a",
+  "design-system/components/button/component.css": "949430c0b2a03461594f4299f0f8d251c55e2cd1e85b53f2be453eb02a1ce335",
+  "design-system/components/data-table/component.html": "9dd91ed2cac74cf30a15984df445f43f406868cfb0762fd873be05774a1ec9fb",
+  "design-system/components/data-table/component.css": "6a9c349bc130e568ee856817c3dab54ef1e1404587e0aaab2e35454c8b4b782c",
+  "design-system/components/empty-state/component.html": "274aaf4eaad41767a534cb60019f53f7e13ecd74d85f8b9bc464b8bd6d00b60b",
+  "design-system/components/empty-state/component.css": "5007fa970ca5cd35deba183d51dca742a0d117a01c33514653df2e958354b6b7",
+  "design-system/components/form-control/component.html": "64bfe643aad5061a28c9da8384c2551fbe5e7f5052f4b4925e4bbd915d60a233",
+  "design-system/components/form-control/component.css": "abfce2d80fbfd1d4689eb5b8dc905adceccab47fb054a0c96fdfa9c44eb92b9e",
+  "design-system/components/notice/component.html": "d6b2a0244475ec8d9793372dd474e39005acabc7207addbad09bad2cb82cbe11",
+  "design-system/components/notice/component.css": "f1658000adc9327b770548b2f66f4df670d71339185a6daa03aa497eba938529",
+  "design-system/components/outcome-bars/component.html": "fd9ba7b9017fbecc7236b2589c4ee0083780871957326c1c343571cb744055a0",
+  "design-system/components/outcome-bars/component.css": "b0c68e0c9a6256704fe5e72c07b7d09fbd9f63e1d0aa411f871ceee8bb89b7e7",
+  "design-system/components/panel-kpi/component.html": "c97f8737b5ae06868c212ce74b325b7334ac23cc78e584ac3f09f301d528bb1f",
+  "design-system/components/panel-kpi/component.css": "5cf577a4ff590d597431fbe2e18a2bff27b278f9ebe152767707448c65088953",
+};
+
+function isUnmodifiedSkeletonImpl(relPath: string, content: string): boolean {
+  const expectedHash = SKELETON_IMPL_HASHES[relPath];
+  if (expectedHash === undefined) return false;
+  const actualHash = createHash("sha256").update(content, "utf8").digest("hex");
+  return actualHash === expectedHash;
+}
 
 function lstatOrNull(targetPath: string) {
   return lstatSync(targetPath, { throwIfNoEntry: false }) ?? null;
@@ -211,6 +239,9 @@ export function mergeDesignMd(
       const gEnd = gNext === null ? next.length : gStart + gNext.index;
       const gBody = next.slice(gStart, gEnd);
 
+      const recognizedSkeletonRule =
+        /^\s*-\s+Never use pure\s+`?#(?:000000|ffffff)`?(?:\s+or\s+`?#(?:000000|ffffff)`?)?\.?\s*(?:Paint grounds with semantic tokens(?:\s+from\s+`tokens\.css`)?\.)?\s*$/i;
+
       const updatedBody = gBody
         .split("\n")
         .map((line) => {
@@ -222,6 +253,18 @@ export function mergeDesignMd(
           const mentionsWhite = lower.includes("#ffffff");
 
           if ((hasPureWhite && mentionsWhite) || (hasPureBlack && mentionsBlack)) {
+            if (!recognizedSkeletonRule.test(line)) {
+              conflicts.push(
+                `Custom DESIGN.md guardrail conflicts with imported pure ${[
+                  hasPureBlack && mentionsBlack ? "#000000" : null,
+                  hasPureWhite && mentionsWhite ? "#ffffff" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" and ")} token(s); left untouched for manual review: "${line.trim()}"`,
+              );
+              return line;
+            }
+
             if (mentionsBlack && mentionsWhite && !(hasPureBlack && hasPureWhite)) {
               const kept = hasPureWhite ? "#000000" : "#ffffff";
               const allowed = hasPureWhite ? "#ffffff" : "#000000";
@@ -314,6 +357,7 @@ export function mergeDesignMd(
 export function mergeSourceManifest(
   existing: DesignSystemSource | null,
   ir: DesignSystemIR,
+  options: { readonly prunedSlugs?: readonly string[] } = {},
 ): DesignSystemSource {
   const hasIncomingTokens = Object.keys(ir.tokens).length > 0 || Object.keys(ir.modes ?? {}).length > 0;
   const hasIncomingComponents = ir.components.length > 0;
@@ -339,18 +383,40 @@ export function mergeSourceManifest(
       ? (ir.source.library ?? existing?.library)
       : undefined;
 
+  const nextManagedTokenRefs: Record<string, string[]> = {};
+  const prunedSet = new Set(options.prunedSlugs ?? []);
+  for (const [slug, keys] of Object.entries(existing?.managedTokenRefs ?? {})) {
+    if (!prunedSet.has(slug) && keys.length > 0) {
+      nextManagedTokenRefs[slug] = [...keys];
+    }
+  }
+  for (const component of ir.components) {
+    if (component.tokenRefs !== undefined) {
+      const keys = Object.keys(component.tokenRefs).sort();
+      if (keys.length > 0) {
+        nextManagedTokenRefs[component.slug] = keys;
+      } else {
+        delete nextManagedTokenRefs[component.slug];
+      }
+    }
+  }
+
   return {
     schemaVersion: "1",
     mode: nextMode,
     ...(nextTokens !== undefined ? { tokens: nextTokens } : {}),
     ...(nextComponents !== undefined ? { components: nextComponents } : {}),
     ...(nextLibrary !== undefined ? { library: nextLibrary } : {}),
+    ...(Object.keys(nextManagedTokenRefs).length > 0
+      ? { managedTokenRefs: nextManagedTokenRefs }
+      : {}),
   };
 }
 
 function buildComponentSpec(
   component: IRComponent,
   existingRawYaml?: string,
+  previouslyManagedTokenKeys?: readonly string[],
 ): Record<string, unknown> {
   if (existingRawYaml !== undefined) {
     const parsed: unknown = parse(existingRawYaml);
@@ -373,6 +439,11 @@ function buildComponentSpec(
       const elements = (def.elements ?? {}) as Record<string, unknown>;
       const rootEl = (elements.root ?? {}) as Record<string, unknown>;
       const styles = (rootEl.styles ?? { layoutMode: "HORIZONTAL" }) as Record<string, unknown>;
+      for (const oldKey of previouslyManagedTokenKeys ?? []) {
+        if (!(oldKey in component.tokenRefs)) {
+          delete styles[oldKey];
+        }
+      }
       for (const [propName, ref] of Object.entries(component.tokenRefs)) {
         styles[propName] = { $token: ref.token, $type: ref.type };
       }
@@ -571,35 +642,57 @@ export function planDesignSystemEmit(
     writes.set(relPath, nextContent);
   };
 
-  // 1. design-system/source.yaml
+  // 1. Identify incoming & orphan slugs first so source.yaml can prune stale managedTokenRefs
+  const incomingSlugs = new Set(ir.components.map((c) => c.slug));
+  const existingSlugs = listExistingComponentSlugs(root);
+  const prunedSlugs: string[] = [];
+  if (ir.components.length > 0 && options.pruneOrphans) {
+    for (const slug of existingSlugs) {
+      if (!incomingSlugs.has(slug)) {
+        prunedSlugs.push(slug);
+      }
+    }
+  }
+
+  // 2. design-system/source.yaml
   const existingSource = loadDesignSystemSource(root);
-  const nextSource = mergeSourceManifest(existingSource, ir);
+  const nextSource = mergeSourceManifest(existingSource, ir, { prunedSlugs });
   recordWrite(SOURCE_MANIFEST_PATH, stringify(nextSource));
 
-  // 2. tokens.css
+  // 3. tokens.css
   const tokensPath = path.join(root, "tokens.css");
   const existingTokens = existsSync(tokensPath) ? readFileSync(tokensPath, "utf8") : "";
   const nextTokens = mergeTokensCss(existingTokens, ir);
+  const tokensAssetError = validateAssetUrls(nextTokens);
+  if (tokensAssetError !== null) {
+    throw new Error(`Refusing to stage tokens.css: ${tokensAssetError}`);
+  }
   recordWrite("tokens.css", nextTokens);
 
-  // 3. DESIGN.md
+  // 4. DESIGN.md
   const designMdPath = path.join(root, "DESIGN.md");
   const existingDesignMd = existsSync(designMdPath) ? readFileSync(designMdPath, "utf8") : "# Design system\n";
   const mergedDesign = mergeDesignMd(existingDesignMd, ir);
   conflicts.push(...mergedDesign.conflicts);
   recordWrite("DESIGN.md", mergedDesign.content);
 
-  // 4. Component bundles
-  const incomingSlugs = new Set(ir.components.map((c) => c.slug));
-  const existingSlugs = listExistingComponentSlugs(root);
-
+  // 5. Component bundles
   for (const component of ir.components) {
     const base = `design-system/components/${component.slug}`;
     const specRel = `${base}/spec.yaml`;
     const existingSpecRaw = existsSync(path.join(root, specRel))
       ? readFileSync(path.join(root, specRel), "utf8")
       : undefined;
-    recordWrite(specRel, stringify(buildComponentSpec(component, existingSpecRaw)));
+    recordWrite(
+      specRel,
+      stringify(
+        buildComponentSpec(
+          component,
+          existingSpecRaw,
+          existingSource?.managedTokenRefs?.[component.slug],
+        ),
+      ),
+    );
 
     const guidelinesRel = `${base}/guidelines.yaml`;
     if (existsSync(path.join(root, guidelinesRel))) {
@@ -618,16 +711,31 @@ export function planDesignSystemEmit(
     if (ir.mode === "connected") {
       for (const staleName of ["component.html", "component.css"] as const) {
         const staleRel = `${base}/${staleName}`;
-        if (existsSync(path.join(root, staleRel))) {
+        const staleAbs = path.join(root, staleRel);
+        if (existsSync(staleAbs)) {
+          const existingImpl = readFileSync(staleAbs, "utf8");
+          if (!isUnmodifiedSkeletonImpl(staleRel, existingImpl)) {
+            throw new Error(
+              `Refusing to delete custom implementation file "${staleRel}" during connected import of "${component.slug}". Remove or rename the custom implementation first.`,
+            );
+          }
           deleteFiles.push(staleRel);
           removals.push(staleRel);
         }
       }
     } else {
       if (component.html !== undefined) {
+        const htmlAssetError = validateAssetUrls(component.html);
+        if (htmlAssetError !== null) {
+          throw new Error(`Refusing to stage ${base}/component.html: ${htmlAssetError}`);
+        }
         recordWrite(`${base}/component.html`, `${component.html.trimEnd()}\n`);
       }
       if (component.css !== undefined) {
+        const cssAssetError = validateAssetUrls(component.css);
+        if (cssAssetError !== null) {
+          throw new Error(`Refusing to stage ${base}/component.css: ${cssAssetError}`);
+        }
         recordWrite(`${base}/component.css`, `${component.css.trimEnd()}\n`);
       }
     }
@@ -708,36 +816,41 @@ export function planDesignSystemEmit(
 function stageWorkspaceForValidation(root: string, plan: EmitPlan): string {
   const stagedRoot = mkdtempSync(path.join(tmpdir(), "ds-emit-stage-"));
 
-  for (const rel of ["tokens.css", "DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
-    const src = assertSafeRelativePath(root, rel);
-    if (lstatOrNull(src) === null) continue;
-    const dst = path.join(stagedRoot, rel);
-    mkdirSync(path.dirname(dst), { recursive: true });
-    cpSync(src, dst, { dereference: false });
-  }
-
-  const dsDir = assertSafeRelativePath(root, "design-system");
-  if (lstatOrNull(dsDir) !== null) {
-    assertNoSymlinksInTree(dsDir);
-    cpSync(dsDir, path.join(stagedRoot, "design-system"), { recursive: true, dereference: false });
-  }
-
-  for (const relDir of plan.deleteDirs) {
-    rmSync(assertSafeRelativePath(stagedRoot, relDir), { recursive: true, force: true });
-  }
-  for (const relFile of plan.deleteFiles) {
-    rmSync(assertSafeRelativePath(stagedRoot, relFile), { force: true });
-  }
-  for (const [relPath, content] of plan.writes) {
-    if (content.includes("\0")) {
-      throw new Error(`Refusing to stage file containing NUL byte: ${relPath}`);
+  try {
+    for (const rel of ["tokens.css", "DESIGN.md", "skills/unslop-ui/SKILL.md"] as const) {
+      const src = assertSafeRelativePath(root, rel);
+      if (lstatOrNull(src) === null) continue;
+      const dst = path.join(stagedRoot, rel);
+      mkdirSync(path.dirname(dst), { recursive: true });
+      cpSync(src, dst, { dereference: false });
     }
-    const target = assertSafeRelativePath(stagedRoot, relPath);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
-  }
 
-  return stagedRoot;
+    const dsDir = assertSafeRelativePath(root, "design-system");
+    if (lstatOrNull(dsDir) !== null) {
+      assertNoSymlinksInTree(dsDir);
+      cpSync(dsDir, path.join(stagedRoot, "design-system"), { recursive: true, dereference: false });
+    }
+
+    for (const relDir of plan.deleteDirs) {
+      rmSync(assertSafeRelativePath(stagedRoot, relDir), { recursive: true, force: true });
+    }
+    for (const relFile of plan.deleteFiles) {
+      rmSync(assertSafeRelativePath(stagedRoot, relFile), { force: true });
+    }
+    for (const [relPath, content] of plan.writes) {
+      if (content.includes("\0")) {
+        throw new Error(`Refusing to stage file containing NUL byte: ${relPath}`);
+      }
+      const target = assertSafeRelativePath(stagedRoot, relPath);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, content, "utf8");
+    }
+
+    return stagedRoot;
+  } catch (error) {
+    rmSync(stagedRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function collectMissingParentDirs(root: string, relPath: string, createdDirs: string[]): void {

@@ -90,11 +90,23 @@ function rgbaToCss(color: { r: number; g: number; b: number; a?: number }): stri
   return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
 }
 
+function dtcgPathToTokenName(rawPath: string): string {
+  const segments = rawPath
+    .trim()
+    .split(".")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length > 1 && segments[segments.length - 1] === "$root") {
+    segments.pop();
+  }
+  return normalizeTokenName(segments.join("."));
+}
+
 function formatDtcgValue(value: unknown, tokenType?: string): string {
   if (typeof value === "string") {
     const aliasMatch = /^\{([^}]+)\}$/.exec(value.trim());
     if (aliasMatch?.[1] !== undefined) {
-      return `var(${normalizeTokenName(aliasMatch[1])})`;
+      return `var(${dtcgPathToTokenName(aliasMatch[1])})`;
     }
     return value.trim();
   }
@@ -329,7 +341,33 @@ export function parseFigmaPayloadToIR(
     "tokens" in payload &&
     "components" in payload
   ) {
-    return parseDesignSystemIR(payload);
+    const parsed = parseDesignSystemIR(payload);
+    const hasTokens = Object.keys(parsed.tokens).length > 0 || Object.keys(parsed.modes ?? {}).length > 0;
+    const hasComponents = parsed.components.length > 0;
+    const nextSource = {
+      ...parsed.source,
+      ...(hasTokens && parsed.source.tokens === undefined
+        ? {
+            tokens: {
+              kind: "figma" as const,
+              ...(options.ref !== undefined ? { ref: options.ref } : {}),
+              ...(options.figmaMode !== undefined ? { figmaMode: options.figmaMode } : {}),
+            },
+          }
+        : {}),
+      ...(hasComponents && parsed.source.components === undefined
+        ? {
+            components: {
+              kind: "figma" as const,
+              ...(options.ref !== undefined ? { ref: options.ref } : {}),
+            },
+          }
+        : {}),
+    };
+    return parseDesignSystemIR({
+      ...parsed,
+      source: nextSource,
+    });
   }
 
   // 2. Figma Variables REST API JSON
@@ -361,11 +399,20 @@ export function parseFigmaPayloadToIR(
     let matchedRequestedMode = false;
 
     for (const collection of Object.values(variableCollections)) {
+      const seenModeSlugs = new Map<string, string>();
       for (const mode of collection.modes) {
         availableModes.add(mode.name);
         if (requestedMode !== undefined && mode.name.toLowerCase() === requestedMode) {
           matchedRequestedMode = true;
         }
+        const slug = normalizeModeSlug(mode.name);
+        const existingModeName = seenModeSlugs.get(slug);
+        if (existingModeName !== undefined) {
+          throw new Error(
+            `Duplicate Figma mode slug "${slug}" in collection "${collection.name}" ("${existingModeName}" and "${mode.name}")`,
+          );
+        }
+        seenModeSlugs.set(slug, mode.name);
       }
     }
 
@@ -418,6 +465,11 @@ export function parseFigmaPayloadToIR(
           variable.name,
           variable.scopes,
         );
+        if (FONT_KEY_HINT.test(variable.name)) {
+          for (const family of extractFamiliesFromFontValue(formatted)) {
+            fontFamilies.add(family);
+          }
+        }
         const bucket = secondaryModeEntries.get(modeSlug) ?? [];
         bucket.push({ rawName: variable.name, value: formatted });
         secondaryModeEntries.set(modeSlug, bucket);

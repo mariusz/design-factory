@@ -73,17 +73,50 @@ function resolveContainedPackageFile(pkgDir: string, relPath: string): string | 
   return realCandidate;
 }
 
+function extractConditionalExportFile(
+  pkgDir: string,
+  target: unknown,
+  predicate: (file: string) => boolean,
+  preferredKeys: readonly string[] = ["style", "import", "default", "require"],
+  depth = 0,
+): string | undefined {
+  if (depth > 4 || target === null || target === undefined) return undefined;
+  if (typeof target === "string") {
+    if (!predicate(target)) return undefined;
+    return resolveContainedPackageFile(pkgDir, target);
+  }
+  if (typeof target === "object" && !Array.isArray(target)) {
+    const record = target as Record<string, unknown>;
+    const orderedKeys = [
+      ...preferredKeys.filter((k) => k in record),
+      ...Object.keys(record).filter((k) => !preferredKeys.includes(k)),
+    ];
+    for (const key of orderedKeys) {
+      const found = extractConditionalExportFile(pkgDir, record[key], predicate, preferredKeys, depth + 1);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
 function discoverStylesheetEntry(
   pkgDir: string,
   pkg: PackageJsonShape,
-): { readonly filePath: string; readonly publicSubpath: string } | undefined {
-  // Prefer public exports CSS subpaths over internal pkg.style paths
+): { readonly filePath: string; readonly publicSubpath: string; readonly pkgRelPath: string } | undefined {
+  const realPkg = realpathSync(pkgDir);
+  const toPkgRel = (resolved: string) => path.relative(realPkg, resolved).split(path.sep).join("/");
+
+  // Prefer public exports CSS subpaths (string or conditional object) over internal pkg.style paths
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     for (const [subpath, target] of Object.entries(pkg.exports as Record<string, unknown>)) {
-      if (subpath.startsWith("./") && subpath.endsWith(".css") && typeof target === "string") {
-        const resolved = resolveContainedPackageFile(pkgDir, target);
+      if (subpath.startsWith("./") && subpath.endsWith(".css")) {
+        const resolved = extractConditionalExportFile(pkgDir, target, (f) => f.endsWith(".css"));
         if (resolved !== undefined) {
-          return { filePath: resolved, publicSubpath: subpath.slice(2) };
+          return {
+            filePath: resolved,
+            publicSubpath: subpath.slice(2),
+            pkgRelPath: toPkgRel(resolved),
+          };
         }
       }
     }
@@ -92,14 +125,16 @@ function discoverStylesheetEntry(
   if (typeof pkg.style === "string") {
     const resolved = resolveContainedPackageFile(pkgDir, pkg.style);
     if (resolved !== undefined) {
-      return { filePath: resolved, publicSubpath: pkg.style.replace(/^\.\//, "") };
+      const pkgRelPath = toPkgRel(resolved);
+      return { filePath: resolved, publicSubpath: pkgRelPath, pkgRelPath };
     }
   }
 
   for (const fallback of ["tokens.css", "dist/tokens.css", "styles.css", "dist/styles.css"]) {
     const resolved = resolveContainedPackageFile(pkgDir, fallback);
     if (resolved !== undefined) {
-      return { filePath: resolved, publicSubpath: fallback };
+      const pkgRelPath = toPkgRel(resolved);
+      return { filePath: resolved, publicSubpath: fallback, pkgRelPath };
     }
   }
 
@@ -109,13 +144,41 @@ function discoverStylesheetEntry(
 type DiscoveredTypeEntry = {
   readonly filePath: string;
   readonly subpath?: string;
+  readonly runtimePkgRelPath?: string;
 };
+
+function resolveRuntimeRelForExport(
+  pkgDir: string,
+  target: unknown,
+  fallbackDtsPath?: string,
+): string | undefined {
+  const realPkg = realpathSync(pkgDir);
+  const runtimeFile = extractConditionalExportFile(
+    pkgDir,
+    target,
+    (f) => /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/.test(f) && !/\.d\.[cm]?ts$/.test(f),
+    ["import", "default", "require"],
+  );
+  if (runtimeFile !== undefined) {
+    return path.relative(realPkg, runtimeFile).split(path.sep).join("/");
+  }
+  if (fallbackDtsPath !== undefined) {
+    const stem = fallbackDtsPath.replace(/\.d\.[cm]?ts$/, "");
+    for (const ext of [".js", ".mjs", ".cjs", ".ts", ".tsx"]) {
+      if (existsSync(`${stem}${ext}`) && statSync(`${stem}${ext}`).isFile()) {
+        return path.relative(realPkg, realpathSync(`${stem}${ext}`)).split(path.sep).join("/");
+      }
+    }
+  }
+  return undefined;
+}
 
 function collectExportTypes(
   pkgDir: string,
   target: unknown,
   subpath: string | undefined,
   byFile: Map<string, DiscoveredTypeEntry>,
+  rootTarget: unknown = target,
   depth = 0,
 ): void {
   if (depth > 4 || target === null || target === undefined) return;
@@ -123,7 +186,12 @@ function collectExportTypes(
     if (target.endsWith(".d.ts") || target.endsWith(".d.mts") || target.endsWith(".d.cts")) {
       const resolved = resolveContainedPackageFile(pkgDir, target);
       if (resolved !== undefined && !byFile.has(resolved)) {
-        byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+        const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
+        byFile.set(resolved, {
+          filePath: resolved,
+          ...(subpath !== undefined ? { subpath } : {}),
+          ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
+        });
       }
     }
     return;
@@ -133,51 +201,89 @@ function collectExportTypes(
       if (key === "types" && typeof value === "string") {
         const resolved = resolveContainedPackageFile(pkgDir, value);
         if (resolved !== undefined && !byFile.has(resolved)) {
-          byFile.set(resolved, { filePath: resolved, ...(subpath !== undefined ? { subpath } : {}) });
+          const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
+          byFile.set(resolved, {
+            filePath: resolved,
+            ...(subpath !== undefined ? { subpath } : {}),
+            ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
+          });
         }
       } else if (typeof value === "object" && value !== null) {
-        collectExportTypes(pkgDir, value, subpath, byFile, depth + 1);
+        collectExportTypes(pkgDir, value, subpath, byFile, rootTarget, depth + 1);
       }
     }
   }
 }
 
-function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): DiscoveredTypeEntry[] {
+function discoverTypeEntries(
+  pkgDir: string,
+  pkg: PackageJsonShape,
+): { readonly entries: DiscoveredTypeEntry[]; readonly hasRootExport: boolean; readonly rootRuntimePkgRelPath?: string } {
   const byFile = new Map<string, DiscoveredTypeEntry>();
+  let hasRootExport = true;
+  let rootExportTarget: unknown = undefined;
 
   // Inspect public package.json exports first so subpath-only packages preserve their public subpaths
-  if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
-    const entries = Object.entries(pkg.exports as Record<string, unknown>);
-    const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
+  if (pkg.exports !== null && pkg.exports !== undefined) {
+    if (typeof pkg.exports === "string") {
+      hasRootExport = true;
+      rootExportTarget = pkg.exports;
+      collectExportTypes(pkgDir, pkg.exports, undefined, byFile, pkg.exports);
+    } else if (typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
+      const entries = Object.entries(pkg.exports as Record<string, unknown>);
+      const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
 
-    if (!hasSubpathKeys) {
-      collectExportTypes(pkgDir, pkg.exports, undefined, byFile);
-    } else {
-      for (const [exportKey, target] of entries) {
-        if (exportKey !== "." && !exportKey.startsWith("./")) continue;
-        const subpath = exportKey === "." ? undefined : exportKey.slice(2);
-        collectExportTypes(pkgDir, target, subpath, byFile);
+      if (!hasSubpathKeys) {
+        hasRootExport = true;
+        rootExportTarget = pkg.exports;
+        collectExportTypes(pkgDir, pkg.exports, undefined, byFile, pkg.exports);
+      } else {
+        hasRootExport = entries.some(([k]) => k === ".");
+        for (const [exportKey, target] of entries) {
+          if (exportKey !== "." && !exportKey.startsWith("./")) continue;
+          if (exportKey === ".") rootExportTarget = target;
+          const subpath = exportKey === "." ? undefined : exportKey.slice(2);
+          collectExportTypes(pkgDir, target, subpath, byFile, target);
+        }
       }
     }
   }
 
-  if (byFile.size === 0) {
-    for (const field of [pkg.types, pkg.typings]) {
-      if (typeof field === "string") {
+  const hasRootTypeEntry = [...byFile.values()].some((entry) => entry.subpath === undefined);
+  const realPkg = realpathSync(pkgDir);
+  const fallbackRootRuntime =
+    resolveRuntimeRelForExport(pkgDir, rootExportTarget) ??
+    (() => {
+      for (const field of [pkg.module, pkg.main, "index.js", "dist/index.js"]) {
+        if (typeof field !== "string") continue;
         const resolved = resolveContainedPackageFile(pkgDir, field);
-        if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
+        if (resolved !== undefined) {
+          return path.relative(realPkg, resolved).split(path.sep).join("/");
+        }
+      }
+      return undefined;
+    })();
+
+  if (hasRootExport && !hasRootTypeEntry) {
+    for (const field of [pkg.types, pkg.typings, "index.d.ts", "dist/index.d.ts"]) {
+      if (typeof field !== "string") continue;
+      const resolved = resolveContainedPackageFile(pkgDir, field);
+      if (resolved !== undefined && !byFile.has(resolved)) {
+        const runtimePkgRelPath = fallbackRootRuntime ?? resolveRuntimeRelForExport(pkgDir, undefined, resolved);
+        byFile.set(resolved, {
+          filePath: resolved,
+          ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
+        });
+        break;
       }
     }
   }
 
-  if (byFile.size === 0) {
-    for (const fallback of ["index.d.ts", "dist/index.d.ts"]) {
-      const resolved = resolveContainedPackageFile(pkgDir, fallback);
-      if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
-    }
-  }
-
-  return [...byFile.values()];
+  return {
+    entries: [...byFile.values()],
+    hasRootExport,
+    ...(fallbackRootRuntime !== undefined ? { rootRuntimePkgRelPath: fallbackRootRuntime } : {}),
+  };
 }
 
 function resolveRelativeDts(fromFile: string, specifier: string, pkgDir: string): string | undefined {
@@ -345,7 +451,7 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       stylesheetRef =
         libraryPackage !== undefined
           ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
-          : `${libraryRepoPath}/${discoveredStylesheet.publicSubpath}`;
+          : `${libraryRepoPath}/${discoveredStylesheet.pkgRelPath}`;
     }
 
     if (tokenFilePath !== undefined) {
@@ -371,26 +477,57 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     stylesheetRef =
       libraryPackage !== undefined
         ? `${libraryPackage}/${discoveredStylesheet.publicSubpath}`
-        : `${libraryRepoPath}/${discoveredStylesheet.publicSubpath}`;
+        : `${libraryRepoPath}/${discoveredStylesheet.pkgRelPath}`;
+  }
+
+  const discovery = discoverTypeEntries(pkgDir, pkg);
+  const discoveredImports = new Map<string, string>();
+  for (const entry of discovery.entries) {
+    const entrySymbols = new Set<string>();
+    scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols);
+    const entryImportPath =
+      libraryPackage !== undefined
+        ? entry.subpath !== undefined
+          ? `${libraryPackage}/${entry.subpath}`
+          : libraryPackage
+        : entry.runtimePkgRelPath !== undefined
+          ? `./${libraryRepoPath}/${entry.runtimePkgRelPath}`
+          : entry.subpath !== undefined
+            ? `./${libraryRepoPath}/${entry.subpath}`
+            : `./${libraryRepoPath}`;
+    for (const symbol of entrySymbols) {
+      if (!discoveredImports.has(symbol)) {
+        discoveredImports.set(symbol, entryImportPath);
+      }
+    }
   }
 
   const componentImports = new Map<string, string>();
   if (options.components !== undefined && options.components.length > 0) {
+    const rootFallbackImport =
+      libraryPackage !== undefined
+        ? libraryPackage
+        : discovery.rootRuntimePkgRelPath !== undefined
+          ? `./${libraryRepoPath}/${discovery.rootRuntimePkgRelPath}`
+          : `./${libraryRepoPath}`;
+
     for (const symbol of options.components) {
       const trimmed = symbol.trim();
-      if (trimmed.length > 0) componentImports.set(trimmed, importSpecifier);
+      if (trimmed.length === 0) continue;
+      const discovered = discoveredImports.get(trimmed);
+      if (discovered !== undefined) {
+        componentImports.set(trimmed, discovered);
+      } else if (discovery.hasRootExport) {
+        componentImports.set(trimmed, rootFallbackImport);
+      } else {
+        throw new Error(
+          `Component "${trimmed}" was not found in any public export subpath of "${libraryPackage ?? libraryRepoPath}", and the package does not export a root entry ".".`,
+        );
+      }
     }
   } else {
-    for (const entry of discoverTypeEntries(pkgDir, pkg)) {
-      const entrySymbols = new Set<string>();
-      scanDtsFile(entry.filePath, pkgDir, 0, new Set(), entrySymbols);
-      const entryImportPath =
-        entry.subpath !== undefined ? `${importSpecifier}/${entry.subpath}` : importSpecifier;
-      for (const symbol of entrySymbols) {
-        if (!componentImports.has(symbol)) {
-          componentImports.set(symbol, entryImportPath);
-        }
-      }
+    for (const [symbol, resolvedImport] of discoveredImports) {
+      componentImports.set(symbol, resolvedImport);
     }
   }
 
@@ -420,14 +557,18 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
   }
 
   const ref = libraryPackage ?? libraryRepoPath ?? importSpecifier;
+  const tokensSource =
+    !options.componentsOnly && Object.keys(tokens).length > 0
+      ? options.tokensPath !== undefined
+        ? { kind: "local" as const, ref: options.tokensPath.replace(/^\.\//, "") }
+        : { kind: "library" as const, ref }
+      : undefined;
 
   return parseDesignSystemIR({
     schemaVersion: "1",
     mode: "connected",
     source: {
-      ...(!options.componentsOnly && Object.keys(tokens).length > 0
-        ? { tokens: { kind: "library", ref } }
-        : {}),
+      ...(tokensSource !== undefined ? { tokens: tokensSource } : {}),
       components: { kind: "library", ref },
       library: {
         ...(libraryPackage !== undefined ? { package: libraryPackage } : {}),
