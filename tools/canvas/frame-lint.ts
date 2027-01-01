@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 
+import { extractRootTokenMap } from "../design-system/tokens.ts";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const SKIP_LENGTHS = new Set(["0", "0px", "0rem", "1px", "100%"]);
@@ -167,16 +169,7 @@ function extractFontFamilies(html: string) {
 }
 
 function tokenIndex(tokensCss: string) {
-  const raw = new Map<string, string>();
-
-  for (const match of tokensCss.matchAll(/(?<![\w-])(--[a-z][\w-]*)\s*:\s*([^;]+);/g)) {
-    const name = match[1];
-    const value = match[2];
-
-    if (name === undefined || value === undefined) continue;
-
-    raw.set(name, value.replace(/\s+/g, " ").trim());
-  }
+  const raw = extractRootTokenMap(tokensCss);
 
   const resolved = new Map<string, string>();
 
@@ -246,6 +239,19 @@ function finding(rule: string, source: string, message: string) {
   return { rule, source, message } satisfies FrameLintFinding;
 }
 
+function designRejectsHex(designMd: string, hex: string) {
+  const needle = hex.toLowerCase();
+  const negative = /\b(?:never|no|avoid|reject(?:ed)?|forbid(?:den)?|disallow(?:ed)?|don't|do not)\b/i;
+
+  for (const line of designMd.split("\n")) {
+    if (line.toLowerCase().includes(needle) && negative.test(line)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function frameLintFindings(input: {
   readonly html: string;
   readonly inspect: InspectFrame;
@@ -257,6 +263,8 @@ export function frameLintFindings(input: {
 
   for (const needle of input.sources.unslopNeedles) {
     if (needle === "·" || needle === "•" || needle === "/" || needle === "|") continue;
+
+    if (input.sources.allowedFamilies.has(needle.toLowerCase())) continue;
 
     if (needle === "01" || needle === "02") {
       if (new RegExp(`(?:^|[^\\d])${needle}(?:\\s*//|\\s*</)`, "m").test(input.html)) {
@@ -274,14 +282,14 @@ export function frameLintFindings(input: {
   }
 
   if (
-    input.sources.designMd.includes("#000000") &&
+    designRejectsHex(input.sources.designMd, "#000000") &&
     /#000000\b|#000\b|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)/i.test(text)
   ) {
     findings.push(finding("design", "DESIGN.md", "pure #000000 is rejected"));
   }
 
   if (
-    input.sources.designMd.includes("#ffffff") &&
+    designRejectsHex(input.sources.designMd, "#ffffff") &&
     /#ffffff\b|#fff\b|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)/i.test(text)
   ) {
     findings.push(finding("design", "DESIGN.md", "pure #ffffff is rejected"));

@@ -6,17 +6,19 @@ import { validateDocument } from "@directededges/specs-schema-core";
 import { parse } from "yaml";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
+import { loadDesignSystemSource } from "./source.ts";
+import { extractDefinedTokens, extractReferencedCssTokens } from "./tokens.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const REQUIRED_FILES = [
+const CORE_REQUIRED_FILES = ["spec.yaml", "guidelines.yaml", "description.md"] as const;
+
+const LOCAL_REQUIRED_FILES = [
   "component.html",
   "component.css",
-  "spec.yaml",
-  "guidelines.yaml",
-  "description.md",
+  ...CORE_REQUIRED_FILES,
 ] as const;
 
 const COMPONENT_GUIDELINE_SECTIONS = [
@@ -67,28 +69,16 @@ export type SpectacularGuidelinesDoc = {
 export type DesignSystemComponent = {
   readonly slug: string;
   readonly dir: string;
-  readonly html: string;
-  readonly css: string;
+  readonly html?: string;
+  readonly css?: string;
   readonly spec: SpectacularComponentSpec;
   readonly guidelines: SpectacularGuidelinesDoc;
   readonly description: string;
 };
 
-function definedTokens(tokensCss: string): Set<string> {
-  return new Set(
-    [...tokensCss.matchAll(/(?<![\w-])(--[a-z][\w-]*)\s*:/g)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
-  );
-}
-
-function referencedCssTokens(css: string): Set<string> {
-  return new Set(
-    [...css.matchAll(/var\(\s*(--[a-z][\w-]*)\b/g)].flatMap((match) =>
-      match[1] === undefined ? [] : [match[1]],
-    ),
-  );
-}
+export type ValidateComponentsOptions = {
+  readonly repoRoot?: string;
+};
 
 function collectSpecTokens(value: unknown, tokens: Set<string>): void {
   if (Array.isArray(value)) {
@@ -127,12 +117,24 @@ function listComponentSlugs(root: string): string[] {
 }
 
 export function loadDesignSystemComponents(root: string = ROOT): DesignSystemComponent[] {
+  const source = loadDesignSystemSource(root);
+  const relaxedMarkup = source?.mode === "connected" || source?.mode === "imported";
   const components: DesignSystemComponent[] = [];
 
   for (const slug of listComponentSlugs(root)) {
     const dir = path.join(root, "design-system/components", slug);
-    const html = readFileSync(path.join(dir, "component.html"), "utf8");
-    const css = readFileSync(path.join(dir, "component.css"), "utf8");
+    const htmlPath = path.join(dir, "component.html");
+    const cssPath = path.join(dir, "component.css");
+    const html = existsSync(htmlPath)
+      ? readFileSync(htmlPath, "utf8")
+      : relaxedMarkup
+        ? undefined
+        : readFileSync(htmlPath, "utf8");
+    const css = existsSync(cssPath)
+      ? readFileSync(cssPath, "utf8")
+      : relaxedMarkup
+        ? undefined
+        : readFileSync(cssPath, "utf8");
     const rawSpec = readFileSync(path.join(dir, "spec.yaml"), "utf8");
     const rawGuidelines = readFileSync(path.join(dir, "guidelines.yaml"), "utf8");
     const description = readFileSync(path.join(dir, "description.md"), "utf8");
@@ -158,8 +160,8 @@ export function loadDesignSystemComponents(root: string = ROOT): DesignSystemCom
     components.push({
       slug,
       dir,
-      html,
-      css,
+      ...(html !== undefined ? { html } : {}),
+      ...(css !== undefined ? { css } : {}),
       spec: parsedSpec as SpectacularComponentSpec,
       guidelines: parsedGuidelines as SpectacularGuidelinesDoc,
       description,
@@ -169,24 +171,37 @@ export function loadDesignSystemComponents(root: string = ROOT): DesignSystemCom
   return components;
 }
 
-export function validateDesignSystemComponents(root: string = ROOT): string[] {
+export function validateDesignSystemComponents(
+  root: string = ROOT,
+  options: ValidateComponentsOptions = {},
+): string[] {
   const findings: string[] = [];
+  const checkRoot = options.repoRoot ?? root;
+
+  let relaxedMarkup = false;
+  try {
+    const source = loadDesignSystemSource(root);
+    relaxedMarkup = source?.mode === "connected" || source?.mode === "imported";
+  } catch (error) {
+    findings.push(error instanceof Error ? error.message : String(error));
+  }
+
   const slugs = listComponentSlugs(root);
 
   if (slugs.length === 0) {
-    return ["design-system/components: no component bundles found"];
+    return [...findings, "design-system/components: no component bundles found"];
   }
 
   const slugSet = new Set(slugs);
   const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
-  const validTokens = definedTokens(tokensCss);
+  const validTokens = extractDefinedTokens(tokensCss);
   const lintSources = loadFrameLintSources(root);
   const syntheticInspect = parseInspectFrame(
     JSON.stringify({
       design: {
         colors: [],
         backgrounds: [],
-        fonts: ['"Public Sans", sans-serif', '"Newsreader", serif'],
+        fonts: [...lintSources.allowedFamilies],
         fontSizes: [],
         radii: [],
         shadows: [],
@@ -194,6 +209,8 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
       },
     }),
   );
+
+  const requiredFiles = relaxedMarkup ? CORE_REQUIRED_FILES : LOCAL_REQUIRED_FILES;
 
   for (const slug of slugs) {
     const prefix = `design-system/components/${slug}`;
@@ -208,7 +225,7 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
     }
 
     let missingRequired = false;
-    for (const fileName of REQUIRED_FILES) {
+    for (const fileName of requiredFiles) {
       const filePath = path.join(dir, fileName);
       if (!existsSync(filePath)) {
         findings.push(`${prefix}: missing required file ${fileName}`);
@@ -221,8 +238,20 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
 
     if (missingRequired) continue;
 
-    const html = readFileSync(path.join(dir, "component.html"), "utf8");
-    const css = readFileSync(path.join(dir, "component.css"), "utf8");
+    const htmlPath = path.join(dir, "component.html");
+    const cssPath = path.join(dir, "component.css");
+    const hasHtml = existsSync(htmlPath);
+    const hasCss = existsSync(cssPath);
+    const html = hasHtml ? readFileSync(htmlPath, "utf8") : undefined;
+    const css = hasCss ? readFileSync(cssPath, "utf8") : undefined;
+
+    if (html !== undefined && html.trim().length === 0) {
+      findings.push(`${prefix}/component.html: file must not be empty`);
+    }
+    if (css !== undefined && css.trim().length === 0) {
+      findings.push(`${prefix}/component.css: file must not be empty`);
+    }
+
     const description = readFileSync(path.join(dir, "description.md"), "utf8");
     const rawSpec = readFileSync(path.join(dir, "spec.yaml"), "utf8");
     const rawGuidelines = readFileSync(path.join(dir, "guidelines.yaml"), "utf8");
@@ -253,7 +282,7 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
         const specTokens = new Set<string>();
         collectSpecTokens(spec, specTokens);
 
-        if (specTokens.size === 0) {
+        if (!relaxedMarkup && specTokens.size === 0) {
           findings.push(`${prefix}/spec.yaml: must reference at least one design token from tokens.css`);
         }
 
@@ -312,7 +341,11 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
               }
             }
             for (const check of entry.checks ?? []) {
-              if (check.to !== undefined && !existsSync(path.join(root, check.to))) {
+              if (
+                check.to !== undefined &&
+                !existsSync(path.join(root, check.to)) &&
+                !existsSync(path.join(checkRoot, check.to))
+              ) {
                 findings.push(
                   `${prefix}/guidelines.yaml: check target "${check.to}" does not exist in the repository`,
                 );
@@ -327,28 +360,33 @@ export function validateDesignSystemComponents(root: string = ROOT): string[] {
       }
     }
 
-    const cssTokens = referencedCssTokens(css);
-    if (cssTokens.size === 0) {
-      findings.push(`${prefix}/component.css: must consume at least one token from tokens.css`);
-    }
-    for (const token of cssTokens) {
-      if (!validTokens.has(token)) {
-        findings.push(`${prefix}/component.css: token ${token} is not defined in tokens.css`);
+    if (css !== undefined && css.trim().length > 0) {
+      const cssTokens = extractReferencedCssTokens(css);
+      if (cssTokens.size === 0) {
+        findings.push(`${prefix}/component.css: must consume at least one token from tokens.css`);
+      }
+      for (const token of cssTokens) {
+        if (!validTokens.has(token)) {
+          findings.push(`${prefix}/component.css: token ${token} is not defined in tokens.css`);
+        }
+      }
+
+      const rawHexes = [...css.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
+      if (rawHexes.length > 0) {
+        findings.push(`${prefix}/component.css: contains raw hex color(s): ${rawHexes.join(", ")}`);
       }
     }
 
-    const rawHexes = [...css.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
-    if (rawHexes.length > 0) {
-      findings.push(`${prefix}/component.css: contains raw hex color(s): ${rawHexes.join(", ")}`);
-    }
-
-    const lintFindings = frameLintFindings({
-      html: `<!doctype html><html lang="en"><head><style>${css}</style></head><body>${html}</body></html>`,
-      inspect: syntheticInspect,
-      sources: lintSources,
-    });
-    for (const item of lintFindings) {
-      findings.push(`${prefix}: frame-lint ${item.rule}: ${item.message}`);
+    if (html !== undefined && html.trim().length > 0) {
+      const styleBlock = css !== undefined ? `<style>${css}</style>` : "";
+      const lintFindings = frameLintFindings({
+        html: `<!doctype html><html lang="en"><head>${styleBlock}</head><body>${html}</body></html>`,
+        inspect: syntheticInspect,
+        sources: lintSources,
+      });
+      for (const item of lintFindings) {
+        findings.push(`${prefix}: frame-lint ${item.rule}: ${item.message}`);
+      }
     }
   }
 

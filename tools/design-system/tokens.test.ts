@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  extractDefinedTokens,
+  extractReferencedCssTokens,
+  extractRootTokenMap,
+  normalizeTokenEntries,
+  normalizeTokenName,
+  validateModeName,
+  validateTokenValue,
+} from "./tokens.ts";
+
+describe("design system token utilities", () => {
+  it("parses :root tokens without letting [data-theme] or @media dark overrides clobber them", () => {
+    const css = `
+      :root {
+        --surface: #f4f6f8;
+        --foreground: #121619;
+      }
+
+      [data-theme="dark"] {
+        --surface: #0b0e11;
+        --foreground: #edf2f7;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --surface: #090b0d;
+        }
+      }
+    `;
+
+    const rootMap = extractRootTokenMap(css);
+    expect(rootMap.get("--surface")).toBe("#f4f6f8");
+    expect(rootMap.get("--foreground")).toBe("#121619");
+    expect(extractDefinedTokens(css)).toEqual(new Set(["--surface", "--foreground"]));
+  });
+
+  it("extracts referenced CSS custom properties while ignoring comments", () => {
+    const css = `
+      /* var(--commented-out) */
+      .btn {
+        background: var(--accent);
+        color: var(--accent-foreground);
+      }
+    `;
+    expect(extractReferencedCssTokens(css)).toEqual(new Set(["--accent", "--accent-foreground"]));
+  });
+
+  it("normalizes Figma, DTCG, and mixed-case CSS names into lowercase kebab-case tokens", () => {
+    expect(normalizeTokenName("Color/Bg/Primary")).toBe("--color-bg-primary");
+    expect(normalizeTokenName("--PrimaryBlue")).toBe("--primary-blue");
+    expect(normalizeTokenName("spacing.1.5")).toBe("--spacing-1-5");
+    expect(normalizeTokenName("100")).toBe("--t-100");
+  });
+
+  it("detects normalization collisions and unsafe token values", () => {
+    const { tokens, errors } = normalizeTokenEntries([
+      { rawName: "Color/Bg", value: "#f0f4f8" },
+      { rawName: "color.bg", value: "#e0e4e8" },
+      { rawName: "accent", value: "#1f6f6a; } body { display: none" },
+      { rawName: "evil", value: "@import url(https://example.com)" },
+      { rawName: "comment-break", value: "#fff /* end */" },
+    ]);
+
+    expect(tokens).toEqual({ "--color-bg": "#f0f4f8" });
+    expect(errors.join("\n")).toMatch(/collision/);
+    expect(errors.join("\n")).toMatch(/semicolon/);
+    expect(errors.join("\n")).toMatch(/@import/);
+    expect(errors.join("\n")).toMatch(/CSS comment delimiter/);
+  });
+
+  it("validates mode names as lowercase kebab-case slugs", () => {
+    expect(validateModeName("dark")).toBe(true);
+    expect(validateModeName("high-contrast")).toBe(true);
+    expect(validateModeName('dark"] { color: red }')).toBe(false);
+    expect(validateModeName("DarkMode")).toBe(false);
+    expect(validateTokenValue("1rem")).toBeNull();
+    expect(validateTokenValue("")).toMatch(/empty/);
+  });
+});

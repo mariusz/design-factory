@@ -1,0 +1,227 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parse } from "yaml";
+import { z } from "zod";
+
+export const SOURCE_MANIFEST_PATH = "design-system/source.yaml";
+
+const FORBIDDEN_SECRET_KEYS = new Set([
+  "token",
+  "apikey",
+  "api_key",
+  "secret",
+  "password",
+  "passwd",
+  "authorization",
+  "bearer",
+  "cookie",
+  "credentials",
+]);
+
+const ABSOLUTE_HOST_PATH_PATTERN = /^(?:\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/;
+
+const COMPONENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function isHttpUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value);
+}
+
+export function sanitizeProvenanceUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  parsed.username = "";
+  parsed.password = "";
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString().replace(/\/$/, "");
+}
+
+function validateSafeProvenanceString(value: string, ctx: z.RefinementCtx, fieldPath: string): void {
+  if (isHttpUrl(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.username !== "" || parsed.password !== "") {
+        ctx.addIssue({
+          code: "custom",
+          message: `${fieldPath} must not contain embedded URL credentials`,
+        });
+      }
+      if (parsed.search !== "" || parsed.hash !== "") {
+        ctx.addIssue({
+          code: "custom",
+          message: `${fieldPath} must not contain URL query parameters or fragments`,
+        });
+      }
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        message: `${fieldPath} is not a valid URL`,
+      });
+    }
+    return;
+  }
+
+  if (ABSOLUTE_HOST_PATH_PATTERN.test(value)) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must not be an absolute host path`,
+    });
+  }
+
+  if (value.includes("..")) {
+    ctx.addIssue({
+      code: "custom",
+      message: `${fieldPath} must not contain path traversal (..)`,
+    });
+  }
+}
+
+function assertNoForbiddenSecretKeys(
+  value: unknown,
+  ctx: z.RefinementCtx,
+  currentPath: readonly (string | number)[] = [],
+): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoForbiddenSecretKeys(item, ctx, [...currentPath, index]));
+    return;
+  }
+
+  if (value === null || typeof value !== "object") return;
+
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...currentPath, key],
+        message: `credential-like key "${key}" is forbidden in ${SOURCE_MANIFEST_PATH}`,
+      });
+    }
+    assertNoForbiddenSecretKeys(child, ctx, [...currentPath, key]);
+  }
+}
+
+const safeRefSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => validateSafeProvenanceString(value, ctx, "ref"));
+
+const safeRepoPathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (isHttpUrl(value)) {
+      ctx.addIssue({ code: "custom", message: "path must be repo-relative, not a URL" });
+      return;
+    }
+    validateSafeProvenanceString(value, ctx, "path");
+  });
+
+const sourceProvenanceSchema = z
+  .object({
+    kind: z.enum(["local", "figma", "storybook", "library"]),
+    ref: safeRefSchema.optional(),
+    figmaMode: z.string().trim().min(1).optional(),
+    updatedAt: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const libraryComponentBindingSchema = z
+  .object({
+    importPath: z
+      .string()
+      .trim()
+      .min(1)
+      .superRefine((value, ctx) => {
+        if (ABSOLUTE_HOST_PATH_PATTERN.test(value) || value.includes("..")) {
+          ctx.addIssue({
+            code: "custom",
+            message: "importPath must be a package specifier or safe repo-relative path",
+          });
+        }
+      }),
+    exportName: z.string().trim().min(1),
+  })
+  .strict();
+
+const libraryBindingSchema = z
+  .object({
+    package: z.string().trim().min(1).optional(),
+    version: z.string().trim().min(1).optional(),
+    path: safeRepoPathSchema.optional(),
+    framework: z.string().trim().min(1).optional(),
+    stylesheet: safeRefSchema.optional(),
+    components: z
+      .record(z.string().regex(COMPONENT_SLUG_PATTERN), libraryComponentBindingSchema)
+      .optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.package === undefined && value.path === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "library binding must specify either package or path",
+      });
+    }
+  });
+
+export const designSystemSourceSchema = z
+  .object({
+    schemaVersion: z.literal("1"),
+    mode: z.enum(["local", "imported", "connected"]),
+    tokens: sourceProvenanceSchema.optional(),
+    components: sourceProvenanceSchema.optional(),
+    library: libraryBindingSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.mode === "connected" && value.library === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["library"],
+        message: "library binding is required when mode is connected",
+      });
+    }
+  });
+
+export type DesignSystemMode = "local" | "imported" | "connected";
+export type SourceProvenance = z.infer<typeof sourceProvenanceSchema>;
+export type LibraryBinding = z.infer<typeof libraryBindingSchema>;
+export type DesignSystemSource = z.infer<typeof designSystemSourceSchema>;
+
+export function parseDesignSystemSource(rawYaml: string): DesignSystemSource {
+  const parsed: unknown = parse(rawYaml);
+
+  const secretCheck = z
+    .unknown()
+    .superRefine((val, ctx) => assertNoForbiddenSecretKeys(val, ctx))
+    .safeParse(parsed);
+
+  if (!secretCheck.success) {
+    const detail = secretCheck.error.issues
+      .map((issue) => `${issue.path.join(".") || "source"}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`Invalid ${SOURCE_MANIFEST_PATH}: ${detail}`);
+  }
+
+  const result = designSystemSourceSchema.safeParse(parsed);
+  if (!result.success) {
+    const detail = result.error.issues
+      .map((issue) => `${issue.path.join(".") || "source"}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`Invalid ${SOURCE_MANIFEST_PATH}: ${detail}`);
+  }
+
+  return result.data;
+}
+
+export function loadDesignSystemSource(root: string): DesignSystemSource | null {
+  const manifestPath = path.join(root, SOURCE_MANIFEST_PATH);
+  if (!existsSync(manifestPath)) return null;
+  return parseDesignSystemSource(readFileSync(manifestPath, "utf8"));
+}
+
+export function isLocalSkeletonMode(root: string): boolean {
+  const source = loadDesignSystemSource(root);
+  return source === null || source.mode === "local";
+}
