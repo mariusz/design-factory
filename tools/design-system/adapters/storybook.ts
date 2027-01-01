@@ -1,4 +1,6 @@
+import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 
@@ -19,13 +21,55 @@ export type StorybookAdapterOptions = {
 const MAX_REMOTE_MANIFEST_BYTES = 10 * 1024 * 1024;
 const REMOTE_FETCH_TIMEOUT_MS = 15_000;
 
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a = 0, b = 0] = parts;
+  if (a === 0 || a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 127 && ip !== "127.0.0.1") return true;
+  return false;
+}
+
+function decodeIpv4MappedIpv6(ipv6: string): string | null {
+  const lower = ipv6.toLowerCase();
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  if (dotted?.[1] !== undefined) return dotted[1];
+
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  if (hex?.[1] !== undefined && hex[2] !== undefined) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
 function isPrivateOrReservedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (lower === "169.254.169.254" || lower === "metadata.google.internal") return true;
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^169\.254\./.test(lower)) return true;
-  if (/^172\.(?:1[6-9]|2\d|3[0-1])\./.test(lower)) return true;
-  if (/^0\./.test(lower) || lower === "0.0.0.0") return true;
-  if (/^(?:fc|fd|fe[89ab])/i.test(lower)) return true;
+  if (lower === "metadata.google.internal") return true;
+
+  const ipVersion = isIP(lower);
+  if (ipVersion === 4) {
+    return isPrivateIpv4(lower);
+  }
+  if (ipVersion === 6) {
+    if (lower === "::" || lower === "0:0:0:0:0:0:0:0") return true;
+    const mappedV4 = decodeIpv4MappedIpv6(lower);
+    if (mappedV4 !== null) {
+      return mappedV4 === "127.0.0.1" || isPrivateIpv4(mappedV4);
+    }
+    const firstHextet = lower.split(":")[0] ?? "";
+    if (/^(?:fc|fd)[0-9a-f]{2}$/.test(firstHextet)) return true; // fc00::/7
+    if (/^fe[89ab][0-9a-f]$/.test(firstHextet)) return true; // fe80::/10
+    return false;
+  }
+
   return false;
 }
 
@@ -280,12 +324,36 @@ export async function loadStorybookDesignSystem(
       );
     }
 
+    // Resolve DNS when performing a real network fetch so private A/AAAA records cannot bypass host checks
+    if (options.fetchImpl === undefined && !isLocalDevHost(rawParsed.hostname) && isIP(rawParsed.hostname.replace(/^\[|\]$/g, "")) === 0) {
+      const records = await lookup(rawParsed.hostname, { all: true });
+      for (const record of records) {
+        if (record.address === "127.0.0.1" || record.address === "::1" || isPrivateOrReservedHost(record.address)) {
+          throw new Error(
+            `Refusing Storybook URL "${cleanBase}" because "${rawParsed.hostname}" resolves to a private or loopback address.`,
+          );
+        }
+      }
+    }
+
     componentRef = cleanBase;
     const fetchFn = options.fetchImpl ?? fetch;
     const env = options.env ?? process.env;
-    const authHeader =
+    const rawAuth =
       env.STORYBOOK_AUTH_HEADER?.trim() ||
       (env.STORYBOOK_TOKEN?.trim() ? `Bearer ${env.STORYBOOK_TOKEN.trim()}` : undefined);
+
+    let authHeader: string | undefined;
+    if (rawAuth !== undefined) {
+      const allowedOrigin = env.STORYBOOK_AUTH_ORIGIN?.trim();
+      const targetOrigin = new URL(cleanBase).origin;
+      if (!allowedOrigin || new URL(allowedOrigin).origin !== targetOrigin) {
+        throw new Error(
+          `Refusing to send STORYBOOK_TOKEN/STORYBOOK_AUTH_HEADER to "${targetOrigin}" without matching STORYBOOK_AUTH_ORIGIN="${targetOrigin}".`,
+        );
+      }
+      authHeader = rawAuth;
+    }
 
     const buildManifestUrl = (fileName: "index.json" | "stories.json") => {
       const parsed = new URL(cleanBase);

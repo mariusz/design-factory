@@ -145,25 +145,27 @@ function collectExportTypes(
 function discoverTypeEntries(pkgDir: string, pkg: PackageJsonShape): DiscoveredTypeEntry[] {
   const byFile = new Map<string, DiscoveredTypeEntry>();
 
-  for (const field of [pkg.types, pkg.typings]) {
-    if (typeof field === "string") {
-      const resolved = resolveContainedPackageFile(pkgDir, field);
-      if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
-    }
-  }
-
+  // Inspect public package.json exports first so subpath-only packages preserve their public subpaths
   if (pkg.exports !== null && typeof pkg.exports === "object" && !Array.isArray(pkg.exports)) {
     const entries = Object.entries(pkg.exports as Record<string, unknown>);
     const hasSubpathKeys = entries.some(([k]) => k === "." || k.startsWith("./"));
 
     if (!hasSubpathKeys) {
-      // Top-level conditional exports map (e.g. { "types": "./dist/index.d.ts", "import": ... }) -> root subpath
       collectExportTypes(pkgDir, pkg.exports, undefined, byFile);
     } else {
       for (const [exportKey, target] of entries) {
         if (exportKey !== "." && !exportKey.startsWith("./")) continue;
         const subpath = exportKey === "." ? undefined : exportKey.slice(2);
         collectExportTypes(pkgDir, target, subpath, byFile);
+      }
+    }
+  }
+
+  if (byFile.size === 0) {
+    for (const field of [pkg.types, pkg.typings]) {
+      if (typeof field === "string") {
+        const resolved = resolveContainedPackageFile(pkgDir, field);
+        if (resolved !== undefined) byFile.set(resolved, { filePath: resolved });
       }
     }
   }
@@ -323,10 +325,6 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
       ? (JSON.parse(readFileSync(pkgJsonPath, "utf8")) as PackageJsonShape)
       : {};
 
-  if (libraryPackage === undefined && typeof pkg.name === "string" && pkg.name.trim().length > 0) {
-    importSpecifier = pkg.name.trim();
-  }
-
   const framework = detectFramework(pkg);
   const discoveredStylesheet = discoverStylesheetEntry(pkgDir, pkg);
 
@@ -339,7 +337,9 @@ export function loadConnectedLibraryDesignSystem(options: LibraryAdapterOptions)
     let tokenFilePath: string | undefined;
     if (options.tokensPath !== undefined) {
       tokenFilePath = assertContainedPath(options.root, options.tokensPath, "--tokens");
-      stylesheetRef = options.tokensPath.replace(/^\.\//, "");
+      if (tokenFilePath.endsWith(".css")) {
+        stylesheetRef = options.tokensPath.replace(/^\.\//, "");
+      }
     } else if (discoveredStylesheet !== undefined) {
       tokenFilePath = discoveredStylesheet.filePath;
       stylesheetRef =

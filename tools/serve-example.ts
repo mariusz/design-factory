@@ -161,12 +161,16 @@ export function createExampleRequestHandler(
     const contentType = CONTENT_TYPES[ext] ?? "application/octet-stream";
     const body = readFileSync(filePath);
 
+    const isDesignSystemRoute = decodedPath.startsWith("/design-system/");
+    const csp = isDesignSystemRoute
+      ? "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      : "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
     res.writeHead(200, {
       "Content-Type": contentType,
       "Content-Length": body.byteLength,
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": csp,
       "Cache-Control": "no-store",
     });
 

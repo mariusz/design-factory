@@ -62,16 +62,37 @@ describe("Storybook design system adapter", () => {
     };
 
     const ir = await loadStorybookDesignSystem({
-      storybookUrl: "https://storybook.example.com/ui/?ignored=1#docs",
-      env: { STORYBOOK_TOKEN: "sb_env_token" },
+      storybookUrl: "https://features.example.com/ui/?ignored=1#docs",
+      env: {
+        STORYBOOK_TOKEN: "sb_env_token",
+        STORYBOOK_AUTH_ORIGIN: "https://features.example.com",
+      },
       fetchImpl: mockOk,
     });
 
-    expect(fetchedUrls).toEqual(["https://storybook.example.com/ui/index.json"]);
+    expect(fetchedUrls).toEqual(["https://features.example.com/ui/index.json"]);
     expect(authHeaders[0]).toBe("Bearer sb_env_token");
-    expect(ir.source.components?.ref).toBe("https://storybook.example.com/ui");
+    expect(ir.source.components?.ref).toBe("https://features.example.com/ui");
     expect(ir.tokens).toEqual({});
     expect(ir.warnings?.join("\n")).toMatch(/No --tokens/);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://other.example.com/ui",
+        env: {
+          STORYBOOK_TOKEN: "sb_env_token",
+          STORYBOOK_AUTH_ORIGIN: "https://features.example.com",
+        },
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/STORYBOOK_AUTH_ORIGIN/);
+
+    await expect(
+      loadStorybookDesignSystem({
+        storybookUrl: "https://[::ffff:169.254.169.254]/ui",
+        fetchImpl: mockOk,
+      }),
+    ).rejects.toThrow(/private or reserved/);
 
     await expect(
       loadStorybookDesignSystem({

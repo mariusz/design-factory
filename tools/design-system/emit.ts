@@ -384,13 +384,16 @@ function buildComponentSpec(
 
     if (component.variants !== undefined && component.variants.length > 0) {
       const props = (merged.props ?? {}) as Record<string, unknown>;
-      if (props.variant === undefined || typeof props.variant === "object") {
-        props.variant = {
-          type: "string",
-          default: component.variants[0],
-          enum: [...new Set(component.variants)],
-        };
-      }
+      const existingVariant =
+        props.variant !== null && typeof props.variant === "object" && !Array.isArray(props.variant)
+          ? (props.variant as Record<string, unknown>)
+          : {};
+      props.variant = {
+        ...existingVariant,
+        type: "string",
+        default: component.variants[0],
+        enum: [...new Set(component.variants)],
+      };
       merged.props = props;
     }
 

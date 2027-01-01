@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,13 +13,42 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 
 function copyRepo(prefix: string) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  cpSync(root, dir, {
-    recursive: true,
-    filter: (source) =>
-      !source.includes(`${path.sep}node_modules`) &&
-      !source.includes(`${path.sep}.git`) &&
-      !source.endsWith(`${path.sep}design-system${path.sep}source.yaml`),
-  });
+  mkdirSync(path.join(dir, "skills/unslop-ui"), { recursive: true });
+  mkdirSync(path.join(dir, "design-system/components/button"), { recursive: true });
+  mkdirSync(path.join(dir, "design-system/components/data-table"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "skills/unslop-ui/SKILL.md"),
+    readFileSync(path.join(root, "skills/unslop-ui/SKILL.md"), "utf8"),
+  );
+  writeFileSync(
+    path.join(dir, "tokens.css"),
+    `:root {\n  --surface: #e7eef0;\n  --foreground: #1a2428;\n  --accent: #1f6f6a;\n}\n`,
+  );
+  writeFileSync(
+    path.join(dir, "DESIGN.md"),
+    `# Design system\n\n## Allowed type families\n\n- Public Sans\n- sans-serif\n\n## Guardrails\n\n- Never use pure #000000 or #ffffff. Paint grounds with semantic tokens.\n`,
+  );
+  writeFileSync(
+    path.join(dir, "design-system/README.md"),
+    `# Base design system\n\n| Component | Folder | Category |\n| --- | --- | --- |\n| Button | [\`components/button/\`](components/button/description.md) | action |\n| Data table | [\`components/data-table/\`](components/data-table/description.md) | data-display |\n`,
+  );
+  for (const [slug, title] of [
+    ["button", "Button"],
+    ["data-table", "Data Table"],
+  ] as const) {
+    const base = path.join(dir, "design-system/components", slug);
+    writeFileSync(
+      path.join(base, "spec.yaml"),
+      `title: ${title}\nanatomy:\n  root:\n    type: container\ndefault:\n  layout:\n    - root\n  elements:\n    root:\n      styles:\n        backgroundColor:\n          $token: --surface\n          $type: color\n`,
+    );
+    writeFileSync(
+      path.join(base, "guidelines.yaml"),
+      `meta:\n  concern: ${slug}\n  status: ratified\nbehavior:\n  - statement: "Use ${title} consistently."\n    level: should\n`,
+    );
+    writeFileSync(path.join(base, "description.md"), `# ${title}\n\nSkeleton ${title}.\n`);
+    writeFileSync(path.join(base, "component.html"), `<div class="ds-${slug}">${title}</div>\n`);
+    writeFileSync(path.join(base, "component.css"), `.ds-${slug} { color: var(--foreground); }\n`);
+  }
   return dir;
 }
 

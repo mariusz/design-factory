@@ -117,13 +117,18 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
       const [c1, c2, c3] = record.components;
       const alpha = typeof record.alpha === "number" ? record.alpha : 1;
       const colorSpace = typeof record.colorSpace === "string" ? record.colorSpace.toLowerCase() : "srgb";
-      if (typeof c1 === "number" && typeof c2 === "number" && typeof c3 === "number") {
+      const isChannel = (v: unknown): v is number | "none" => typeof v === "number" || v === "none";
+
+      if (isChannel(c1) && isChannel(c2) && isChannel(c3)) {
         const alphaSuffix = alpha < 0.999 ? ` / ${Number(alpha.toFixed(3))}` : "";
         if (colorSpace === "srgb") {
-          if (alpha < 0.999) {
-            return rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
+          if (typeof c1 === "number" && typeof c2 === "number" && typeof c3 === "number") {
+            if (alpha < 0.999) {
+              return rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
+            }
+            return typeof record.hex === "string" ? record.hex : rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
           }
-          return typeof record.hex === "string" ? record.hex : rgbaToCss({ r: c1, g: c2, b: c3, a: alpha });
+          return `color(srgb ${c1} ${c2} ${c3}${alphaSuffix})`;
         }
         if (colorSpace === "oklch" || colorSpace === "oklab" || colorSpace === "lab" || colorSpace === "lch") {
           return `${colorSpace}(${c1} ${c2} ${c3}${alphaSuffix})`;
@@ -132,7 +137,9 @@ function formatDtcgValue(value: unknown, tokenType?: string): string {
           return `color(${colorSpace} ${c1} ${c2} ${c3}${alphaSuffix})`;
         }
         if (colorSpace === "hsl") {
-          return `hsl(${c1} ${c2}% ${c3}%${alphaSuffix})`;
+          const s = typeof c2 === "number" ? `${c2}%` : c2;
+          const l = typeof c3 === "number" ? `${c3}%` : c3;
+          return `hsl(${c1} ${s} ${l}${alphaSuffix})`;
         }
         if (alpha >= 0.999 && typeof record.hex === "string") {
           return record.hex;
@@ -178,6 +185,17 @@ function collectDtcgTokens(
   }
 
   for (const [key, child] of Object.entries(node)) {
+    if (key === "$root" && child !== null && typeof child === "object" && !Array.isArray(child)) {
+      collectDtcgTokens(
+        child as Record<string, unknown>,
+        prefix,
+        groupType,
+        entries,
+        fontFamilies,
+        depth + 1,
+      );
+      continue;
+    }
     if (key.startsWith("$")) continue;
     if (child !== null && typeof child === "object" && !Array.isArray(child)) {
       collectDtcgTokens(

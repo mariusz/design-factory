@@ -47,7 +47,7 @@ describe("Connected library design system adapter", () => {
       const source = loadDesignSystemSource(dir);
       expect(source?.mode).toBe("connected");
       expect(source?.library?.components?.["status-pill"]).toEqual({
-        importPath: "@example/acme-ui",
+        importPath: "./tools/design-system/fixtures/library",
         exportName: "StatusPill",
       });
     } finally {
