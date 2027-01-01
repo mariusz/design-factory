@@ -503,6 +503,11 @@ export function parseFigmaPayloadToIR(
       Object.keys(parsed.tokens).length > 0 ||
       Object.values(parsed.modes ?? {}).some((m) => Object.keys(m).length > 0);
     const hasComponents = parsed.components.length > 0;
+    if (!hasTokens && !hasComponents) {
+      throw new Error(
+        "Canonical DesignSystemIR payload contains no tokens, populated modes, or components.",
+      );
+    }
     const nextSource = {
       ...parsed.source,
       ...(hasTokens && parsed.source.tokens === undefined
@@ -585,6 +590,7 @@ export function parseFigmaPayloadToIR(
     const resolveStringAliasForMode = (
       rawVal: unknown,
       preferredModeId: string,
+      preferredModeName: string,
       visited = new Set<string>(),
     ): string | undefined => {
       if (typeof rawVal === "string") return rawVal.trim();
@@ -595,11 +601,15 @@ export function parseFigmaPayloadToIR(
           const targetVar = variableById.get(obj.id);
           if (targetVar === undefined) return undefined;
           const targetCol = variableCollections[targetVar.variableCollectionId];
+          const namedModeId = targetCol?.modes.find(
+            (m) => m.name.toLowerCase() === preferredModeName.toLowerCase(),
+          )?.modeId;
           const targetVal =
             targetVar.valuesByMode[preferredModeId] ??
+            (namedModeId !== undefined ? targetVar.valuesByMode[namedModeId] : undefined) ??
             (targetCol !== undefined ? targetVar.valuesByMode[targetCol.defaultModeId] : undefined) ??
             Object.values(targetVar.valuesByMode)[0];
-          return resolveStringAliasForMode(targetVal, preferredModeId, visited);
+          return resolveStringAliasForMode(targetVal, preferredModeId, preferredModeName, visited);
         }
       }
       return undefined;
@@ -636,7 +646,9 @@ export function parseFigmaPayloadToIR(
         );
         defaultEntries.push({ rawName: variable.name, value: formatted });
         if (isFigmaFontFamilyVariable(variable)) {
-          const resolvedFont = resolveStringAliasForMode(defaultRaw, selectedDefaultMode.modeId) ?? formatted;
+          const resolvedFont =
+            resolveStringAliasForMode(defaultRaw, selectedDefaultMode.modeId, selectedDefaultMode.name) ??
+            formatted;
           for (const family of extractFamiliesFromFontValue(resolvedFont)) {
             fontFamilies.add(family);
           }
@@ -656,7 +668,8 @@ export function parseFigmaPayloadToIR(
           variable.scopes,
         );
         if (isFigmaFontFamilyVariable(variable)) {
-          const resolvedFont = resolveStringAliasForMode(modeVal, mode.modeId) ?? formatted;
+          const resolvedFont =
+            resolveStringAliasForMode(modeVal, mode.modeId, mode.name) ?? formatted;
           for (const family of extractFamiliesFromFontValue(resolvedFont)) {
             fontFamilies.add(family);
           }
@@ -714,6 +727,11 @@ export function parseFigmaPayloadToIR(
 
   // 3. W3C DTCG JSON
   if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+    if (options.figmaMode !== undefined) {
+      throw new Error(
+        `--figma-mode "${options.figmaMode}" is only supported for Figma Variables REST API JSON; W3C DTCG JSON files do not contain Figma collection modes.`,
+      );
+    }
     const entries: RawTokenEntry[] = [];
     const fontFamilies = new Set<string>();
     collectDtcgTokens(payload as Record<string, unknown>, entries, fontFamilies);

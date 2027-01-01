@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const SKIP_DIRS = new Set([".git", "node_modules", "coverage"]);
+const SKIP_DIRS_ANYWHERE = new Set([".git", "node_modules"]);
+const SKIP_ROOT_BUILD_DIRS = new Set(["coverage", "dist"]);
 
 const PATTERN_FILE = ".private-patterns";
 
@@ -61,14 +62,21 @@ export function loadExamplePatterns(root: string) {
   return parsePatternLines(readFileSync(filePath, "utf8"));
 }
 
-function walk(directory: string, files: string[]) {
+function walk(directory: string, root: string, files: string[]) {
+  const isRoot = directory === root;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+    if (
+      SKIP_DIRS_ANYWHERE.has(entry.name) ||
+      (isRoot && SKIP_ROOT_BUILD_DIRS.has(entry.name)) ||
+      entry.isSymbolicLink()
+    ) {
+      continue;
+    }
 
     const full = path.join(directory, entry.name);
 
     if (entry.isDirectory()) {
-      walk(full, files);
+      walk(full, root, files);
       continue;
     }
 
@@ -81,7 +89,7 @@ function walk(directory: string, files: string[]) {
 export function listLintFiles(root: string) {
   const files: string[] = [];
 
-  walk(root, files);
+  walk(root, root, files);
 
   return files.map((file) => path.relative(root, file)).sort();
 }

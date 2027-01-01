@@ -230,7 +230,7 @@ function collectExportTypes(
   if (typeof target === "string") {
     const resolved = resolveDtsFromTargetString(pkgDir, target);
     if (resolved !== undefined && !byFile.has(resolved)) {
-      const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
+      const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
       byFile.set(resolved, {
         filePath: resolved,
         ...(subpath !== undefined ? { subpath } : {}),
@@ -242,11 +242,11 @@ function collectExportTypes(
   if (typeof target === "object" && !Array.isArray(target)) {
     const record = target as Record<string, unknown>;
     const beforeSize = byFile.size;
-    // Prefer explicit "types" condition first
+    // Prefer explicit "types" condition first; never probe unexported sibling JS files for explicit exports
     if (typeof record.types === "string") {
       const resolved = resolveContainedPackageFile(pkgDir, record.types);
       if (resolved !== undefined && !byFile.has(resolved)) {
-        const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget, resolved);
+        const runtimePkgRelPath = resolveRuntimeRelForExport(pkgDir, rootTarget);
         byFile.set(resolved, {
           filePath: resolved,
           ...(subpath !== undefined ? { subpath } : {}),
@@ -299,27 +299,34 @@ function discoverTypeEntries(
     }
   }
 
+  const hasExplicitExports = pkg.exports !== null && pkg.exports !== undefined;
   const hasRootTypeEntry = [...byFile.values()].some((entry) => entry.subpath === undefined);
   const realPkg = realpathSync(pkgDir);
-  const fallbackRootRuntime =
-    resolveRuntimeRelForExport(pkgDir, rootExportTarget) ??
-    (() => {
-      for (const field of [pkg.module, pkg.main, "index.js", "dist/index.js"]) {
-        if (typeof field !== "string" || !isRuntimeFilePath(field)) continue;
-        const resolved = resolveContainedPackageFile(pkgDir, field);
-        if (resolved !== undefined) {
-          return path.relative(realPkg, resolved).split(path.sep).join("/");
+  const fallbackRootRuntime = hasExplicitExports
+    ? resolveRuntimeRelForExport(pkgDir, rootExportTarget)
+    : (() => {
+        for (const field of [pkg.module, pkg.main, "index.js", "dist/index.js"]) {
+          if (typeof field !== "string" || !isRuntimeFilePath(field)) continue;
+          const resolved = resolveContainedPackageFile(pkgDir, field);
+          if (resolved !== undefined) {
+            return path.relative(realPkg, resolved).split(path.sep).join("/");
+          }
         }
-      }
-      return undefined;
-    })();
+        return undefined;
+      })();
+
+  if (hasExplicitExports && hasRootExport && fallbackRootRuntime === undefined) {
+    hasRootExport = false;
+  }
 
   if (hasRootExport && !hasRootTypeEntry) {
     for (const field of [pkg.types, pkg.typings, "index.d.ts", "dist/index.d.ts"]) {
       if (typeof field !== "string") continue;
       const resolved = resolveContainedPackageFile(pkgDir, field);
       if (resolved !== undefined && !byFile.has(resolved)) {
-        const runtimePkgRelPath = fallbackRootRuntime ?? resolveRuntimeRelForExport(pkgDir, undefined, resolved);
+        const runtimePkgRelPath =
+          fallbackRootRuntime ??
+          (hasExplicitExports ? undefined : resolveRuntimeRelForExport(pkgDir, undefined, resolved));
         byFile.set(resolved, {
           filePath: resolved,
           ...(runtimePkgRelPath !== undefined ? { runtimePkgRelPath } : {}),
@@ -622,6 +629,54 @@ function stripBraceBlocksForTopLevel(source: string): string {
   return out;
 }
 
+function extractTopLevelExportClauses(source: string): { readonly body: string; readonly fromSpecifier?: string }[] {
+  const clauses: { readonly body: string; readonly fromSpecifier?: string }[] = [];
+  let i = 0;
+  let depth = 0;
+  let quote: '"' | "'" | "`" | null = null;
+
+  while (i < source.length) {
+    const ch = source[i] ?? "";
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < source.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      i += 1;
+      continue;
+    }
+
+    if (depth === 0 && source.startsWith("export", i)) {
+      const prev = i > 0 ? (source[i - 1] ?? "") : "";
+      const next = source[i + 6] ?? "";
+      if (!/[\w$]/.test(prev) && /\s/.test(next)) {
+        const tail = source.slice(i);
+        const match = /^export\s+(?!type\b)\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/.exec(tail);
+        if (match?.[1] !== undefined) {
+          clauses.push({
+            body: match[1],
+            ...(match[2] !== undefined ? { fromSpecifier: match[2] } : {}),
+          });
+          i += match[0].length;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+    i += 1;
+  }
+
+  return clauses;
+}
+
 function scanDtsFile(
   filePath: string,
   pkgDir: string,
@@ -641,9 +696,9 @@ function scanDtsFile(
   const topLevel = stripBraceBlocksForTopLevel(text);
   const { valueNames, typeOnlyNames, importedValues } = classifyDtsDeclarations(text);
 
-  // Direct top-level value exports only (excludes namespace/module members like `Button.Icon`)
+  // Direct top-level value exports regardless of line formatting (excludes namespace/module members)
   for (const match of topLevel.matchAll(
-    /(?:^|\n)\s*export\s+(?:declare\s+)?(?:const|function|class|var|let)\s+([A-Z][A-Za-z0-9]*)\b/g,
+    /(?:^|[;\n}])\s*export\s+(?:declare\s+)?(?:const|function|class|var|let)\s+([A-Z][A-Za-z0-9]*)\b/g,
   )) {
     const name = match[1];
     if (name !== undefined && isPascalCaseComponentSymbol(name)) {
@@ -651,14 +706,8 @@ function scanDtsFile(
     }
   }
 
-  // Named value re-exports: export { Button, Card as PanelCard } from "./..." (excluding `export type { ... }` and type-only declarations/chains)
-  for (const match of text.matchAll(
-    /\bexport\s+(?!type\b)\{([^}]+)\}(?:\s*from\s*["']([^"']+)["'])?/g,
-  )) {
-    const body = match[1];
-    const fromSpecifier = match[2];
-    if (body === undefined) continue;
-
+  // Named top-level value re-exports only (excludes `declare module` / nested namespace blocks)
+  for (const { body, fromSpecifier } of extractTopLevelExportClauses(text)) {
     const resolvedTarget =
       fromSpecifier !== undefined ? resolveRelativeDts(filePath, fromSpecifier, pkgDir) : undefined;
 
@@ -694,7 +743,7 @@ function scanDtsFile(
   }
 
   // Barrel re-exports: export * from "./components"
-  for (const match of topLevel.matchAll(/(?:^|\n)\s*export\s+\*\s+from\s+["']([^"']+)["']/g)) {
+  for (const match of topLevel.matchAll(/(?:^|[;\n}])\s*export\s+\*\s+from\s+["']([^"']+)["']/g)) {
     const specifier = match[1];
     if (specifier === undefined) continue;
     const resolved = resolveRelativeDts(filePath, specifier, pkgDir);

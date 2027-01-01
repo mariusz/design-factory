@@ -449,24 +449,34 @@ export function validateTokenValue(value: string): string | null {
     return `token value contains disallowed ${assetError}`;
   }
 
+  const varSyntaxError = validateVarSyntax(trimmed);
+  if (varSyntaxError !== null) {
+    return varSyntaxError;
+  }
+
   return null;
 }
 
-function rewriteVarReferencesInValue(
+type ScannedVarCall = {
+  readonly start: number;
+  readonly end: number;
+  readonly rawName: string;
+  readonly fallback?: string;
+};
+
+function scanTopLevelVarCalls(
   expr: string,
-  rawToNormalized: ReadonlyMap<string, string>,
-): string {
+  options: { readonly strict?: boolean } = {},
+): ScannedVarCall[] {
+  const results: ScannedVarCall[] = [];
   const lower = expr.toLowerCase();
-  let out = "";
   let i = 0;
   let quote: '"' | "'" | null = null;
 
   while (i < expr.length) {
     const ch = expr[i] ?? "";
     if (quote !== null) {
-      out += ch;
       if (ch === "\\" && i + 1 < expr.length) {
-        out += expr[i + 1] ?? "";
         i += 2;
         continue;
       }
@@ -474,10 +484,8 @@ function rewriteVarReferencesInValue(
       i += 1;
       continue;
     }
-
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       i += 1;
       continue;
     }
@@ -513,24 +521,75 @@ function rewriteVarReferencesInValue(
         cursor += 1;
       }
 
-      if (depth === 0) {
-        const rawName = (commaIdx === -1 ? expr.slice(i + 4, cursor) : expr.slice(i + 4, commaIdx)).trim();
-        const mapped = rawToNormalized.get(rawName) ?? rawName;
-        if (commaIdx === -1) {
-          out += `var(${mapped})`;
-        } else {
-          const fallback = expr.slice(commaIdx + 1, cursor);
-          out += `var(${mapped},${rewriteVarReferencesInValue(fallback, rawToNormalized)})`;
+      if (depth !== 0) {
+        if (options.strict) {
+          throw new Error(`Unbalanced var() call in "${expr}"`);
+        }
+        i += 4;
+        continue;
+      }
+
+      const rawName = (commaIdx === -1 ? expr.slice(i + 4, cursor) : expr.slice(i + 4, commaIdx)).trim();
+      const fallback = commaIdx === -1 ? undefined : expr.slice(commaIdx + 1, cursor);
+      if (!ANY_CUSTOM_PROP_NAME.test(rawName)) {
+        if (options.strict) {
+          throw new Error(`Invalid var() custom property argument "${rawName}"`);
         }
         i = cursor + 1;
         continue;
       }
+
+      results.push({
+        start: i,
+        end: cursor + 1,
+        rawName,
+        ...(fallback !== undefined ? { fallback } : {}),
+      });
+      i = cursor + 1;
+      continue;
     }
 
-    out += ch;
     i += 1;
   }
 
+  return results;
+}
+
+function validateVarSyntax(expr: string): string | null {
+  try {
+    const calls = scanTopLevelVarCalls(expr, { strict: true });
+    for (const call of calls) {
+      if (call.fallback !== undefined) {
+        const nestedErr = validateVarSyntax(call.fallback);
+        if (nestedErr !== null) return nestedErr;
+      }
+    }
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function rewriteVarReferencesInValue(
+  expr: string,
+  rawToNormalized: ReadonlyMap<string, string>,
+): string {
+  const calls = scanTopLevelVarCalls(expr);
+  if (calls.length === 0) return expr;
+
+  let out = "";
+  let cursor = 0;
+  for (const call of calls) {
+    out += expr.slice(cursor, call.start);
+    const mapped = rawToNormalized.get(call.rawName) ?? call.rawName;
+    if (call.fallback === undefined) {
+      out += `var(${mapped})`;
+    } else {
+      out += `var(${mapped},${rewriteVarReferencesInValue(call.fallback, rawToNormalized)})`;
+    }
+    cursor = call.end;
+  }
+  out += expr.slice(cursor);
   return out;
 }
 
@@ -540,9 +599,11 @@ export function normalizeTokenEntries(
   const tokens: Record<string, string> = {};
   const origins = new Map<string, string>();
   const rawToNormalized = new Map<string, string>();
+  const rawNamesSet = new Set<string>();
   const errors: string[] = [];
 
   for (const entry of entries) {
+    rawNamesSet.add(entry.rawName.trim());
     let normalized: string;
     try {
       normalized = normalizeTokenName(entry.rawName);
@@ -571,6 +632,23 @@ export function normalizeTokenEntries(
     tokens[normalized] = cleanedValue;
   }
 
+  // Detect normalization collisions where a renamed token (e.g. --BrandFace -> --brand-face)
+  // would unexpectedly capture an existing reference to an undefined --brand-face
+  for (const [name, value] of Object.entries(tokens)) {
+    const referenced: string[] = [];
+    collectAllVarNamesRecursive(value, referenced);
+    for (const ref of referenced) {
+      if (!rawNamesSet.has(ref) && Object.hasOwn(tokens, ref)) {
+        const origin = origins.get(ref);
+        if (origin !== undefined && origin.trim().startsWith("--") && origin.trim() !== ref) {
+          errors.push(
+            `token normalization collision: "${origin}" normalizes to ${ref}, colliding with existing reference ${ref} in ${name}`,
+          );
+        }
+      }
+    }
+  }
+
   // Rewrite actual var(--OriginalName) references (quote-aware, case-insensitive var(), including nested fallbacks)
   for (const [name, value] of Object.entries(tokens)) {
     tokens[name] = rewriteVarReferencesInValue(value, rawToNormalized);
@@ -581,75 +659,14 @@ export function normalizeTokenEntries(
 
 const ANY_CUSTOM_PROP_NAME = /^--[\w-]+$/;
 
-function parseTopLevelVarCalls(expr: string): { readonly name: string; readonly fallback?: string }[] {
-  const results: { readonly name: string; readonly fallback?: string }[] = [];
-  const lower = expr.toLowerCase();
-  let i = 0;
-  let quote: '"' | "'" | null = null;
-
-  while (i < expr.length) {
-    const ch = expr[i] ?? "";
-    if (quote !== null) {
-      if (ch === "\\" && i + 1 < expr.length) {
-        i += 2;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      i += 1;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      i += 1;
-      continue;
-    }
-
-    const prev = i > 0 ? (expr[i - 1] ?? "") : "";
-    if (lower.startsWith("var(", i) && !/[\w-]/.test(prev)) {
-      let cursor = i + 4;
-      let depth = 1;
-      let innerQuote: '"' | "'" | null = null;
-      let commaIdx = -1;
-
-      while (cursor < expr.length && depth > 0) {
-        const innerCh = expr[cursor] ?? "";
-        if (innerQuote !== null) {
-          if (innerCh === "\\" && cursor + 1 < expr.length) {
-            cursor += 2;
-            continue;
-          }
-          if (innerCh === innerQuote) innerQuote = null;
-          cursor += 1;
-          continue;
-        }
-        if (innerCh === '"' || innerCh === "'") {
-          innerQuote = innerCh;
-        } else if (innerCh === "(") {
-          depth += 1;
-        } else if (innerCh === ")") {
-          depth -= 1;
-          if (depth === 0) break;
-        } else if (innerCh === "," && depth === 1 && commaIdx === -1) {
-          commaIdx = cursor;
-        }
-        cursor += 1;
-      }
-
-      if (depth === 0) {
-        const rawName = (commaIdx === -1 ? expr.slice(i + 4, cursor) : expr.slice(i + 4, commaIdx)).trim();
-        const fallback = commaIdx === -1 ? undefined : expr.slice(commaIdx + 1, cursor).trim();
-        if (ANY_CUSTOM_PROP_NAME.test(rawName)) {
-          results.push({ name: rawName, ...(fallback !== undefined ? { fallback } : {}) });
-        }
-        i = cursor + 1;
-        continue;
-      }
-    }
-
-    i += 1;
-  }
-
-  return results;
+function parseTopLevelVarCalls(
+  expr: string,
+  strict = false,
+): { readonly name: string; readonly fallback?: string }[] {
+  return scanTopLevelVarCalls(expr, { strict }).map((call) => ({
+    name: call.rawName,
+    ...(call.fallback !== undefined ? { fallback: call.fallback.trim() } : {}),
+  }));
 }
 
 function collectAllVarNamesRecursive(expr: string, out: string[]): void {
@@ -703,11 +720,31 @@ const NON_FAMILY_FONT_TOKEN_PATTERN =
 export function extractFontFamiliesFromTokenMap(
   tokens: Readonly<Record<string, string>>,
 ): string[] {
+  const resolveFontValue = (val: string, visited = new Set<string>()): string => {
+    const calls = parseTopLevelVarCalls(val);
+    if (calls.length === 0) return val;
+    let resolved = val;
+    for (const call of calls) {
+      if (visited.has(call.name)) continue;
+      const target = Object.hasOwn(tokens, call.name) ? tokens[call.name] : undefined;
+      if (target !== undefined) {
+        visited.add(call.name);
+        const expanded = resolveFontValue(target, visited);
+        resolved = resolved.replace(new RegExp(`var\\(\\s*${call.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*,[^)]*)?\\)`, "gi"), expanded);
+      } else if (call.fallback !== undefined) {
+        const expanded = resolveFontValue(call.fallback, visited);
+        resolved = resolved.replace(new RegExp(`var\\(\\s*${call.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*,[^)]*\\)`, "gi"), expanded);
+      }
+    }
+    return resolved;
+  };
+
   const families = new Set<string>();
-  for (const [name, value] of Object.entries(tokens)) {
+  for (const [name, rawValue] of Object.entries(tokens)) {
     if (!FONT_FAMILY_TOKEN_PATTERN.test(name) || NON_FAMILY_FONT_TOKEN_PATTERN.test(name)) {
       continue;
     }
+    const value = resolveFontValue(rawValue);
     if (/\b(?:clamp|calc|min|max|var|minmax|fit-content)\s*\(/i.test(value)) {
       continue;
     }
@@ -738,7 +775,7 @@ export function validateCssTokenReferences(
   label: string,
 ): void {
   const checkResolution = (owner: string, expr: string) => {
-    for (const call of parseTopLevelVarCalls(expr)) {
+    for (const call of parseTopLevelVarCalls(expr, true)) {
       if (scopeMap.has(call.name)) {
         continue;
       }

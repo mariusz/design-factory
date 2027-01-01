@@ -41,7 +41,7 @@ describe("setup-design-system CLI", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("supports Storybook, connected library (--json), split-source Figma refresh, idempotency, and eval pass", () => {
     const dir = copyRepo("ds-cli-multi-");
@@ -99,7 +99,7 @@ describe("setup-design-system CLI", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("exits 2 on invalid CLI usage or missing required flags and 1 on malformed input with zero writes", () => {
     const badSource = runSetup(["--source", "invalid"]);

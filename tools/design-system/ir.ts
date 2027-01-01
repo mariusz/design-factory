@@ -190,12 +190,25 @@ export const designSystemIRSchema = z
       seenSlugs.add(component.slug);
     }
 
-    if (value.mode === "connected" && value.source.library === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["source", "library"],
-        message: "source.library is required when IR mode is connected",
-      });
+    if (value.mode === "connected") {
+      if (value.source.library === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["source", "library"],
+          message: "source.library is required when IR mode is connected",
+        });
+      } else {
+        const boundComponents = value.source.library.components ?? {};
+        for (const [index, component] of value.components.entries()) {
+          if (!Object.hasOwn(boundComponents, component.slug)) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["components", index, "slug"],
+              message: `connected component "${component.slug}" must have a binding in source.library.components`,
+            });
+          }
+        }
+      }
     }
   });
 

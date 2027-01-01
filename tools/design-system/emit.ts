@@ -468,6 +468,7 @@ export function mergeSourceManifest(
   ir: DesignSystemIR,
   options: {
     readonly prunedSlugs?: readonly string[];
+    readonly preservedSpecSlugs?: ReadonlySet<string>;
     readonly nextImplHashes?: Readonly<Record<string, string>>;
     readonly nextScaffoldHashes?: Readonly<Record<string, string>>;
   } = {},
@@ -501,6 +502,7 @@ export function mergeSourceManifest(
       ? (ir.source.library ?? existing?.library)
       : undefined;
 
+  const preservedSpecs = options.preservedSpecSlugs ?? new Set<string>();
   const nextManagedTokenRefs: Record<string, string[]> = {};
   const prunedSet = new Set(options.prunedSlugs ?? []);
   for (const [slug, keys] of Object.entries(existing?.managedTokenRefs ?? {})) {
@@ -509,6 +511,7 @@ export function mergeSourceManifest(
     }
   }
   for (const component of ir.components) {
+    if (preservedSpecs.has(component.slug)) continue;
     if (component.tokenRefs !== undefined) {
       const keys = Object.keys(component.tokenRefs).sort();
       if (keys.length > 0) {
@@ -528,6 +531,7 @@ export function mergeSourceManifest(
     }
   }
   for (const component of ir.components) {
+    if (preservedSpecs.has(component.slug)) continue;
     if (component.variants !== undefined && component.variants.length > 0) {
       nextManagedVariants[component.slug] = [...new Set(component.variants)];
     } else if (component.variants !== undefined || isSourceReplacement) {
@@ -535,13 +539,18 @@ export function mergeSourceManifest(
     }
   }
 
+  const incomingStorybookSlugs = ir.source.storybookSlugs ?? {};
+  const incomingSlugTargets = new Set(Object.values(incomingStorybookSlugs));
   const nextStorybookSlugs: Record<string, string> = {};
   for (const [titleKey, slug] of Object.entries(existing?.storybookSlugs ?? {})) {
-    if (!prunedSet.has(slug)) {
-      nextStorybookSlugs[titleKey] = slug;
+    if (prunedSet.has(slug)) continue;
+    // Retire legacy migrated keys that point to a slug now owned by a canonical incoming key
+    if (incomingSlugTargets.has(slug) && !Object.hasOwn(incomingStorybookSlugs, titleKey)) {
+      continue;
     }
+    nextStorybookSlugs[titleKey] = slug;
   }
-  for (const [titleKey, slug] of Object.entries(ir.source.storybookSlugs ?? {})) {
+  for (const [titleKey, slug] of Object.entries(incomingStorybookSlugs)) {
     nextStorybookSlugs[titleKey] = slug;
   }
 
@@ -868,6 +877,7 @@ export function planDesignSystemEmit(
   const existingSource = loadDesignSystemSource(root);
   const nextImplHashes: Record<string, string> = {};
   const nextScaffoldHashes: Record<string, string> = {};
+  const preservedSpecSlugs = new Set<string>();
 
   // 2. tokens.css
   const tokensPath = path.join(root, "tokens.css");
@@ -903,26 +913,41 @@ export function planDesignSystemEmit(
     const existingSpecRaw = existsSync(path.join(root, specRel))
       ? readFileSync(path.join(root, specRel), "utf8")
       : undefined;
+    const isUnmodifiedSkeletonSpec =
+      existingSpecRaw !== undefined && isUnmodifiedSkeletonFile(specRel, existingSpecRaw);
+    const existingSpecOwned =
+      existingSpecRaw === undefined ||
+      isUnmodifiedSkeletonSpec ||
+      existingSource?.managedScaffoldHashes?.[specRel] === sha256Hex(existingSpecRaw);
+
+    // When connecting an unmodified skeleton component to a library, regenerate a clean
+    // contract instead of carrying over skeleton-only props (such as emphasis/pressed).
+    const mergeBaseSpecRaw =
+      isUnmodifiedSkeletonSpec && ir.mode === "connected" ? undefined : existingSpecRaw;
+
     const nextSpecYaml = stringify(
       buildComponentSpec(
         component,
-        existingSpecRaw,
+        mergeBaseSpecRaw,
         existingSource?.managedTokenRefs?.[component.slug],
         clearManagedOnSourceChange,
         existingSource?.managedVariants?.[component.slug],
       ),
     );
-    const existingSpecOwned =
-      existingSpecRaw === undefined ||
-      isUnmodifiedSkeletonFile(specRel, existingSpecRaw) ||
-      existingSource?.managedScaffoldHashes?.[specRel] === sha256Hex(existingSpecRaw);
 
     if (existingSpecRaw !== undefined && !existingSpecOwned) {
-      if (existingSpecRaw !== nextSpecYaml) {
+      let existingCanonical = existingSpecRaw;
+      try {
+        existingCanonical = stringify(parse(existingSpecRaw));
+      } catch {
+        // Keep raw comparison fallback
+      }
+      if (existingCanonical !== nextSpecYaml) {
         conflicts.push(
           `Preserved locally modified "${specRel}" for "${component.slug}"; reconcile upstream changes manually.`,
         );
       }
+      preservedSpecSlugs.add(component.slug);
       preserves.push(specRel);
     } else {
       recordWrite(specRel, nextSpecYaml);
@@ -999,22 +1024,23 @@ export function planDesignSystemEmit(
         }
         const nextImpl = `${rawBody.trimEnd()}\n`;
         const implAbs = path.join(root, implRel);
+        let implOwned = true;
         if (existsSync(implAbs)) {
           const existingImpl = readFileSync(implAbs, "utf8");
-          if (existingImpl !== nextImpl) {
-            const lastManagedImplHash = existingSource?.managedImplHashes?.[implRel];
-            const isSafeToOverwrite =
-              isUnmodifiedSkeletonFile(implRel, existingImpl) ||
-              (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
-            if (!isSafeToOverwrite) {
-              throw new Error(
-                `Refusing to overwrite locally modified "${implRel}" during re-import of "${component.slug}". Revert or remove local edits first.`,
-              );
-            }
+          const lastManagedImplHash = existingSource?.managedImplHashes?.[implRel];
+          implOwned =
+            isUnmodifiedSkeletonFile(implRel, existingImpl) ||
+            (lastManagedImplHash !== undefined && sha256Hex(existingImpl) === lastManagedImplHash);
+          if (existingImpl !== nextImpl && !implOwned) {
+            throw new Error(
+              `Refusing to overwrite locally modified "${implRel}" during re-import of "${component.slug}". Revert or remove local edits first.`,
+            );
           }
         }
         recordWrite(implRel, nextImpl);
-        nextImplHashes[implRel] = sha256Hex(nextImpl);
+        if (implOwned) {
+          nextImplHashes[implRel] = sha256Hex(nextImpl);
+        }
       }
     }
   }
@@ -1022,6 +1048,7 @@ export function planDesignSystemEmit(
   // 5. design-system/source.yaml (written after component loop so hashes are recorded)
   const nextSource = mergeSourceManifest(existingSource, ir, {
     prunedSlugs,
+    preservedSpecSlugs,
     nextImplHashes,
     nextScaffoldHashes,
   });

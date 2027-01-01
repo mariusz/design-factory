@@ -568,16 +568,25 @@ export async function loadStorybookDesignSystem(
   };
 
   const titleKeysByExact = new Map<string, string>();
+  const migratedLegacySlugs = new Set<string>();
   for (const [exactKey, data] of sortedGrouped) {
     const canonicalKey = canonicalKeyForExact(exactKey, data.fullKey);
     titleKeysByExact.set(exactKey, canonicalKey);
 
-    const exactPrior = priorSlugs[canonicalKey];
-    if (exactPrior !== undefined) {
-      assignedSlugs.set(exactKey, exactPrior);
-    } else if ((fullKeyCounts.get(data.fullKey) ?? 0) === 1 && priorSlugs[data.fullKey] !== undefined) {
-      // Legacy fallback when migrating from unhashed keys and no ambiguity exists
-      assignedSlugs.set(exactKey, priorSlugs[data.fullKey]!);
+    if (Object.hasOwn(priorSlugs, canonicalKey)) {
+      const exactPrior = priorSlugs[canonicalKey];
+      if (exactPrior !== undefined) {
+        assignedSlugs.set(exactKey, exactPrior);
+      }
+    } else if (
+      (fullKeyCounts.get(data.fullKey) ?? 0) === 1 &&
+      Object.hasOwn(priorSlugs, data.fullKey)
+    ) {
+      const legacyPrior = priorSlugs[data.fullKey];
+      if (legacyPrior !== undefined && !migratedLegacySlugs.has(legacyPrior)) {
+        assignedSlugs.set(exactKey, legacyPrior);
+        migratedLegacySlugs.add(legacyPrior);
+      }
     }
   }
 

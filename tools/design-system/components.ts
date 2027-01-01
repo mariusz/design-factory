@@ -7,7 +7,11 @@ import { parse } from "yaml";
 
 import { frameLintFindings, loadFrameLintSources, parseInspectFrame } from "../canvas/frame-lint.ts";
 import { loadDesignSystemSource } from "./source.ts";
-import { extractDefinedTokens, extractReferencedCssTokens } from "./tokens.ts";
+import {
+  extractDefinedTokens,
+  extractReferencedCssTokens,
+  extractRootTokenMap,
+} from "./tokens.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -194,7 +198,8 @@ export function validateDesignSystemComponents(
 
   const slugSet = new Set(slugs);
   const tokensCss = readFileSync(path.join(root, "tokens.css"), "utf8");
-  const validTokens = extractDefinedTokens(tokensCss);
+  const rootTokens = new Set(extractRootTokenMap(tokensCss).keys());
+  const validTokens = rootTokens.size > 0 ? rootTokens : extractDefinedTokens(tokensCss);
   const lintSources = loadFrameLintSources(root);
   const syntheticInspect = parseInspectFrame(
     JSON.stringify({
